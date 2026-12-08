@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState, type FormEvent } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 
 import { MarketplaceAuthFrame } from "@/components/marketplace-auth-frame";
+import { useAuth } from "@/lib/auth-context";
 import { loginSchema } from "@/lib/auth-form-schemas";
+import { getSupabaseClient } from "@/lib/supabase";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -10,7 +12,10 @@ export const Route = createFileRoute("/login")({
       { title: "Sign in | OpenBid" },
       { name: "description", content: "Sign in to continue to your OpenBid property search." },
       { property: "og:title", content: "Sign in | OpenBid" },
-      { property: "og:description", content: "Return to your OpenBid profile and property search." },
+      {
+        property: "og:description",
+        content: "Return to your OpenBid profile and property search.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -19,10 +24,19 @@ export const Route = createFileRoute("/login")({
 });
 
 function LoginPage() {
+  const navigate = useNavigate();
+  const { user, isEmailVerified, isAdmin, refreshUserData } = useAuth();
   const [issues, setIssues] = useState<string[]>([]);
-  const [notice, setNotice] = useState("");
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (user && isEmailVerified) {
+      navigate({ to: "/" });
+    }
+  }, [user, isEmailVerified, navigate]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     const result = loginSchema.safeParse({
@@ -32,12 +46,50 @@ function LoginPage() {
 
     if (!result.success) {
       setIssues(result.error.issues.map((issue) => issue.message));
-      setNotice("");
+      setUnverifiedEmail(null);
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setIssues([
+        "Supabase backend is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.",
+      ]);
       return;
     }
 
     setIssues([]);
-    setNotice("Your details pass these checks. Sign-in is not connected in this first stage.");
+    setUnverifiedEmail(null);
+    setSubmitting(true);
+
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: result.data.email,
+        password: result.data.password,
+      });
+
+      if (error) {
+        if (error.message.toLowerCase().includes("email not confirmed")) {
+          setUnverifiedEmail(result.data.email);
+          setIssues(["Your email address is not verified yet. Please confirm it to continue."]);
+          return;
+        }
+        setIssues([error.message]);
+        return;
+      }
+
+      if (data.user && !data.user.email_confirmed_at) {
+        await navigate({ to: "/verify-email", search: { email: result.data.email } });
+        return;
+      }
+
+      await refreshUserData();
+      await navigate({ to: "/" });
+    } catch (err) {
+      setIssues([err instanceof Error ? err.message : "Sign-in failed. Please try again."]);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -46,7 +98,9 @@ function LoginPage() {
         <div>
           <p className="eyebrow">Welcome back</p>
           <h1>Sign in to OpenBid</h1>
-          <p className="form-intro">Pick up where you left off and return to your property search.</p>
+          <p className="form-intro">
+            Pick up where you left off across desktop web and Android PWA.
+          </p>
         </div>
       </div>
 
@@ -68,13 +122,9 @@ function LoginPage() {
         <div className="field-group">
           <div className="field-label-row">
             <label htmlFor="login-password">Password</label>
-            <button
-              className="text-action"
-              type="button"
-              onClick={() => setNotice("Password recovery will be available when account access is connected.")}
-            >
+            <Link className="text-action" to="/forgot-password">
               Forgot password?
-            </button>
+            </Link>
           </div>
           <input
             className="form-input"
@@ -96,15 +146,29 @@ function LoginPage() {
                 <li key={`${issue}-${index}`}>{issue}</li>
               ))}
             </ul>
+            {unverifiedEmail && (
+              <div className="mt-2">
+                <Link
+                  to="/verify-email"
+                  search={{ email: unverifiedEmail }}
+                  className="font-semibold underline"
+                >
+                  Resend verification email →
+                </Link>
+              </div>
+            )}
           </div>
         )}
-        {notice && <p className="form-message form-message-info" role="status">{notice}</p>}
 
-        <button className="primary-action" type="submit">
-          Sign in <span aria-hidden="true">→</span>
+        <button className="primary-action" type="submit" disabled={submitting}>
+          {submitting ? "Signing in..." : "Sign in"} <span aria-hidden="true">→</span>
         </button>
-        <div className="login-divider"><span>YOUR SEARCH, RIGHT WHERE YOU LEFT IT</span></div>
-        <p className="form-footnote">Your profile, preferred area, and property preferences will be available after account access is connected.</p>
+        <div className="login-divider">
+          <span>ONE SHARED ACCOUNT FOR WEB & ANDROID</span>
+        </div>
+        <p className="form-footnote">
+          Your profile, identity verification status, preferences, and saved US location stay synced.
+        </p>
       </form>
     </MarketplaceAuthFrame>
   );

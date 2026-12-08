@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <rect width="640" height="400" fill="#eef4fb"/>
+  <rect y="305" width="640" height="95" fill="#dbe7f5"/>
+  <rect x="95" y="125" width="450" height="185" rx="6" fill="#ffffff" stroke="#1d3557" stroke-width="6"/>
+  <rect x="130" y="160" width="95" height="60" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="250" y="160" width="140" height="60" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="415" y="160" width="95" height="60" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="275" y="240" width="90" height="70" fill="#1d3557"/>
+  <text x="32" y="48" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#1d3557">COMMERCIAL DEMO</text>
+</svg>

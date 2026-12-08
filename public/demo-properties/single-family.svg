@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <rect width="640" height="400" fill="#eef4fb"/>
+  <rect y="300" width="640" height="100" fill="#dbe7f5"/>
+  <path d="M120 200 L320 90 L520 200 V310 H120 Z" fill="#ffffff" stroke="#1d3557" stroke-width="6"/>
+  <path d="M96 208 L320 82 L544 208" stroke="#1d3557" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="285" y="220" width="70" height="90" rx="4" fill="#1d3557"/>
+  <rect x="165" y="195" width="76" height="58" rx="4" fill="#cfe2ff" stroke="#1d3557" stroke-width="4"/>
+  <rect x="399" y="195" width="76" height="58" rx="4" fill="#cfe2ff" stroke="#1d3557" stroke-width="4"/>
+  <text x="32" y="48" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#1d3557">SINGLE-FAMILY DEMO</text>
+</svg>

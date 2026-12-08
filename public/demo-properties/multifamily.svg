@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <rect width="640" height="400" fill="#eef4fb"/>
+  <rect y="305" width="640" height="95" fill="#dbe7f5"/>
+  <rect x="115" y="110" width="410" height="200" rx="6" fill="#ffffff" stroke="#1d3557" stroke-width="6"/>
+  <line x1="320" y1="110" x2="320" y2="310" stroke="#1d3557" stroke-width="4"/>
+  <rect x="150" y="140" width="55" height="45" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="230" y="140" width="55" height="45" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="355" y="140" width="55" height="45" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="435" y="140" width="55" height="45" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="190" y="230" width="52" height="80" fill="#1d3557"/>
+  <rect x="398" y="230" width="52" height="80" fill="#1d3557"/>
+  <text x="32" y="48" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#1d3557">MULTIFAMILY DEMO</text>
+</svg>

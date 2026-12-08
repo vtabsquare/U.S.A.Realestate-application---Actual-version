@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <rect width="640" height="400" fill="#eef4fb"/>
+  <rect y="305" width="640" height="95" fill="#dbe7f5"/>
+  <path d="M130 140 L215 90 L300 140 V310 H130 Z" fill="#ffffff" stroke="#1d3557" stroke-width="5"/>
+  <path d="M300 140 L385 90 L470 140 V310 H300 Z" fill="#f8fbff" stroke="#1d3557" stroke-width="5"/>
+  <rect x="185" y="235" width="44" height="75" fill="#1d3557"/>
+  <rect x="365" y="235" width="44" height="75" fill="#1d3557"/>
+  <rect x="170" y="160" width="80" height="45" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <rect x="345" y="160" width="80" height="45" fill="#cfe2ff" stroke="#1d3557" stroke-width="3"/>
+  <text x="32" y="48" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#1d3557">TOWNHOUSE DEMO</text>
+</svg>

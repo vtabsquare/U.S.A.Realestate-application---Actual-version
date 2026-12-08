@@ -17,8 +17,10 @@ export function MarketplaceAuthFrame({ mode, children }: MarketplaceAuthFramePro
         </Link>
         <p className="header-caption">Property auctions, made clearer.</p>
         <div className="auth-switch">
+          <Link to="/overview">How it works</Link>
+          <span>·</span>
           <span>{isRegister ? "Already have an account?" : "New to OpenBid?"}</span>
-          <Link to={isRegister ? "/login" : "/"}>
+          <Link to={isRegister ? "/login" : "/register"}>
             {isRegister ? "Sign in" : "Create account"}
           </Link>
         </div>

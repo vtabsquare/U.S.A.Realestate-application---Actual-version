@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loginSchema, registrationSchema } from "@/lib/auth-form-schemas";
+import { loginSchema, normalizeUsStateCode, registrationSchema } from "@/lib/auth-form-schemas";
 
 const validRegistration = {
   fullName: "Jordan Taylor",
@@ -8,6 +8,7 @@ const validRegistration = {
   password: "SecurePass123",
   confirmPassword: "SecurePass123",
   accountType: "buyer",
+  stateCode: "TX",
   termsAccepted: true,
   privacyAcknowledged: true,
 };
@@ -44,6 +45,44 @@ describe("registration form validation", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("registration role and US state enrollment", () => {
+  it("accepts Seller registrations", () => {
+    expect(registrationSchema.safeParse({ ...validRegistration, accountType: "seller" }).success).toBe(
+      true,
+    );
+  });
+
+  it("rejects the removed \"both\" role", () => {
+    const result = registrationSchema.safeParse({ ...validRegistration, accountType: "both" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toContain("Choose Buyer or Seller.");
+    }
+  });
+
+  it("requires a valid US state code and normalizes case", () => {
+    const missing = registrationSchema.safeParse({ ...validRegistration, stateCode: "" });
+    expect(missing.success).toBe(false);
+
+    const invalid = registrationSchema.safeParse({ ...validRegistration, stateCode: "ZZ" });
+    expect(invalid.success).toBe(false);
+
+    const lower = registrationSchema.safeParse({ ...validRegistration, stateCode: "ca" });
+    expect(lower.success).toBe(true);
+    if (lower.success) expect(lower.data.stateCode).toBe("CA");
+
+    expect(registrationSchema.safeParse({ ...validRegistration, stateCode: "DC" }).success).toBe(
+      true,
+    );
+  });
+
+  it("normalizeUsStateCode returns a clean code or null", () => {
+    expect(normalizeUsStateCode(" tx ")).toBe("TX");
+    expect(normalizeUsStateCode("XX")).toBeNull();
+    expect(normalizeUsStateCode(undefined)).toBeNull();
   });
 });
 

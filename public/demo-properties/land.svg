@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">
+  <rect width="640" height="400" fill="#eef4fb"/>
+  <path d="M0 285 Q180 235 360 270 T640 250 V400 H0 Z" fill="#cde3d6"/>
+  <path d="M160 295 L260 235 L470 255 L410 330 Z" fill="#e6f2eb" stroke="#1d3557" stroke-width="4" stroke-dasharray="10 6"/>
+  <circle cx="490" cy="120" r="36" fill="#fde68a"/>
+  <text x="32" y="48" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#1d3557">VACANT LAND DEMO</text>
+</svg>
