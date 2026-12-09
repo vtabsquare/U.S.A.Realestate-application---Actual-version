@@ -11,14 +11,17 @@ import {
   BadgeCheck,
   Camera,
   CheckCircle2,
+  Info,
   Loader2,
   ShieldAlert,
   Sparkles,
   Upload,
+  X,
 } from "lucide-react";
 
 import { AgreementSignature } from "@/components/agreement-signature";
 import { MarketplaceAuthFrame } from "@/components/marketplace-auth-frame";
+import { downloadPdfFromBase64 } from "@/lib/agreement-pdf";
 import {
   AI_FIELD_KEYS,
   AI_ONBOARDING_DOCUMENT_LABELS,
@@ -156,7 +159,9 @@ function AgentOnboardingPage() {
   const [agreementSignature, setAgreementSignature] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
+  const [policyPreview, setPolicyPreview] = useState<"terms" | "privacy" | null>(null);
   const [submittedEmail, setSubmittedEmail] = useState("");
+  const [signedPdf, setSignedPdf] = useState<{ base64: string; fileName: string } | null>(null);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -277,6 +282,10 @@ function AgentOnboardingPage() {
       if (!res || "error" in res) {
         setIssues([res && "error" in res ? String(res.error) : "Submission failed."]);
         return;
+      }
+      if (res.pdfBase64 && res.pdfFileName) {
+        setSignedPdf({ base64: res.pdfBase64, fileName: res.pdfFileName });
+        downloadPdfFromBase64(res.pdfBase64, res.pdfFileName);
       }
       setSubmittedEmail(parsed.data.email);
       setStep("submitted");
@@ -749,25 +758,131 @@ function AgentOnboardingPage() {
           </section>
 
           <div className="grid gap-2">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={termsAccepted}
-                onChange={(e) => setTermsAccepted(e.target.checked)}
-              />
-              <span>I accept the Terms and Conditions.</span>
-            </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={privacyAcknowledged}
-                onChange={(e) => setPrivacyAcknowledged(e.target.checked)}
-              />
-              <span>
-                I acknowledge the Privacy Policy and consent to ID review by OpenBid staff.
-              </span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="checkbox-row flex-1">
+                <input
+                  type="checkbox"
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                />
+                <span>I accept the Terms and Conditions.</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setPolicyPreview("terms")}
+                aria-label="Preview Terms and Conditions"
+                title="Preview Terms and Conditions"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <label className="checkbox-row flex-1">
+                <input
+                  type="checkbox"
+                  checked={privacyAcknowledged}
+                  onChange={(e) => setPrivacyAcknowledged(e.target.checked)}
+                />
+                <span>
+                  I acknowledge the Privacy Policy and consent to ID review by OpenBid staff.
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setPolicyPreview("privacy")}
+                aria-label="Preview Privacy Policy"
+                title="Preview Privacy Policy"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
+
+          {policyPreview && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={policyPreview === "terms" ? "Terms and Conditions" : "Privacy Policy"}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+              onClick={() => setPolicyPreview(null)}
+            >
+              <div
+                className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                      OpenBid Legal Preview (Sample)
+                    </p>
+                    <h3 className="mt-0.5 text-base font-bold text-foreground">
+                      {policyPreview === "terms"
+                        ? "Terms and Conditions"
+                        : "Privacy Policy & ID Review Consent"}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPolicyPreview(null)}
+                    aria-label="Close preview"
+                    className="grid h-8 w-8 place-items-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="mt-4 space-y-3 text-xs leading-relaxed text-muted-foreground">
+                  {policyPreview === "terms" ? (
+                    <>
+                      <p>
+                        <strong className="text-foreground">1. Marketplace Eligibility:</strong>{" "}
+                        OpenBid provides U.S. real estate auction discovery for verified buyers and
+                        sellers. All demo listings are clearly labelled as demonstration inventory.
+                      </p>
+                      <p>
+                        <strong className="text-foreground">2. Accurate Information:</strong> You
+                        confirm that all submitted identity and account details are accurate and
+                        belong to you.
+                      </p>
+                      <p>
+                        <strong className="text-foreground">3. Binding Role Agreements:</strong>{" "}
+                        Auction participation is governed by the Buyer or Seller Agreement signed
+                        during onboarding.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        <strong className="text-foreground">1. Private ID Storage:</strong> Your
+                        government ID image is stored in a private, encrypted bucket accessible only
+                        to authorized OpenBid administrators via short-lived signed URLs.
+                      </p>
+                      <p>
+                        <strong className="text-foreground">2. AI &amp; Manual Review:</strong>{" "}
+                        You consent to automated AI field extraction and manual verification by
+                        OpenBid staff to confirm your identity.
+                      </p>
+                      <p>
+                        <strong className="text-foreground">3. Location Privacy:</strong> Your
+                        preferred US search location and radius are used solely to rank nearby
+                        properties and are never shared publicly.
+                      </p>
+                    </>
+                  )}
+                </div>
+                <div className="mt-5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setPolicyPreview(null)}
+                    className="min-h-[38px] rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-brand-deep"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {issuesBlock}
 
@@ -803,6 +918,15 @@ function AgentOnboardingPage() {
               <strong>{submittedEmail}</strong> for your first-time login.
             </p>
           </div>
+          {signedPdf && (
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={() => downloadPdfFromBase64(signedPdf.base64, signedPdf.fileName)}
+            >
+              Download Signed Agreement PDF
+            </button>
+          )}
           <Link
             to="/first-time-login"
             search={{ email: submittedEmail }}

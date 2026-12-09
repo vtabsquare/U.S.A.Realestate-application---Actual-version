@@ -13,46 +13,49 @@ export function AgreementSignature({
   label,
   value,
   onChange,
-  signerHint,
 }: AgreementSignatureProps) {
-  const [mode, setMode] = useState<"type" | "draw">("type");
-  const [typedName, setTypedName] = useState(() => (value.startsWith("data:") ? "" : value));
+  const [mode, setMode] = useState<"draw" | "upload">("draw");
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawnStroke, setHasDrawnStroke] = useState(() => value.startsWith("data:"));
+  const [uploadedPreview, setUploadedPreview] = useState<string>(() =>
+    value.startsWith("data:") ? value : "",
+  );
+  const [uploadError, setUploadError] = useState<string>("");
   const hasDrawnRef = useRef(value.startsWith("data:"));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!value) {
-      setTypedName("");
       setHasDrawnStroke(false);
+      setUploadedPreview("");
+      setUploadError("");
       hasDrawnRef.current = false;
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext("2d");
         ctx?.clearRect(0, 0, canvas.width, canvas.height);
       }
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
     }
   }, [value]);
 
-  function switchMode(nextMode: "type" | "draw") {
+  function switchMode(nextMode: "draw" | "upload") {
     if (nextMode === mode) return;
     setMode(nextMode);
-    if (nextMode === "type") {
-      onChange(typedName.trim());
-    } else {
+    setUploadError("");
+    if (nextMode === "draw") {
       const canvas = canvasRef.current;
       if (hasDrawnRef.current && canvas) {
         onChange(canvas.toDataURL("image/png"));
       } else {
         onChange("");
       }
+    } else {
+      onChange(uploadedPreview || "");
     }
-  }
-
-  function handleTypedChange(next: string) {
-    setTypedName(next);
-    onChange(next.trim());
   }
 
   function getPoint(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -113,9 +116,58 @@ export function AgreementSignature({
     }
   }
 
+  function handleFileUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadError("");
+
+    if (!["image/png", "image/jpeg"].includes(file.type)) {
+      setUploadError("Please attach a PNG or JPEG signature image.");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        // Render onto a clean white-background canvas (520x120) so transparent PNGs
+        // or off-white scans are standardized on a clear white background.
+        const offscreen = document.createElement("canvas");
+        offscreen.width = 520;
+        offscreen.height = 120;
+        const ctx = offscreen.getContext("2d");
+        if (!ctx) return;
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, offscreen.width, offscreen.height);
+
+        const pad = 12;
+        const maxW = offscreen.width - pad * 2;
+        const maxH = offscreen.height - pad * 2;
+        const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+        const drawW = img.width * scale;
+        const drawH = img.height * scale;
+        const dx = (offscreen.width - drawW) / 2;
+        const dy = (offscreen.height - drawH) / 2;
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+
+        const dataUrl = offscreen.toDataURL("image/png");
+        setUploadedPreview(dataUrl);
+        onChange(dataUrl);
+      };
+      img.onerror = () => {
+        setUploadError("Could not read that image. Try another PNG or JPEG file.");
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
   function clearSignature() {
-    if (mode === "type") {
-      setTypedName("");
+    if (mode === "upload") {
+      setUploadedPreview("");
+      setUploadError("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
       onChange("");
       return;
     }
@@ -128,8 +180,6 @@ export function AgreementSignature({
     setHasDrawnStroke(false);
     onChange("");
   }
-
-  const trimmedHint = signerHint?.trim();
 
   return (
     <div
@@ -153,19 +203,6 @@ export function AgreementSignature({
           <button
             type="button"
             role="tab"
-            aria-selected={mode === "type"}
-            className={`agreement-sig-tab rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
-              mode === "type"
-                ? "is-active border-primary bg-primary/10 text-primary"
-                : "border-slate-200 bg-white text-slate-600 hover:text-slate-900"
-            }`}
-            onClick={() => switchMode("type")}
-          >
-            Type
-          </button>
-          <button
-            type="button"
-            role="tab"
             aria-selected={mode === "draw"}
             className={`agreement-sig-tab rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
               mode === "draw"
@@ -178,6 +215,19 @@ export function AgreementSignature({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "upload"}
+            className={`agreement-sig-tab rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              mode === "upload"
+                ? "is-active border-primary bg-primary/10 text-primary"
+                : "border-slate-200 bg-white text-slate-600 hover:text-slate-900"
+            }`}
+            onClick={() => switchMode("upload")}
+          >
+            Upload PNG/JPEG
+          </button>
+          <button
+            type="button"
             className="agreement-sig-clear rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:text-slate-900"
             onClick={clearSignature}
           >
@@ -186,36 +236,7 @@ export function AgreementSignature({
         </div>
       </div>
 
-      {mode === "type" ? (
-        <div className="agreement-signature-typed-wrap grid gap-2">
-          <input
-            id={id}
-            name={id}
-            type="text"
-            className="form-input"
-            value={typedName}
-            onChange={(event) => handleTypedChange(event.target.value)}
-            placeholder={
-              trimmedHint ? `Type "${trimmedHint}" to sign` : "Type your full legal name to sign"
-            }
-            maxLength={100}
-            autoComplete="off"
-          />
-          {typedName.trim().length > 0 && (
-            <div
-              className="agreement-signature-preview flex items-center justify-between gap-3 rounded-lg border border-dashed border-violet-300 bg-violet-50/70 px-3 py-2"
-              aria-live="polite"
-            >
-              <span className="agreement-signature-script font-serif text-base italic font-semibold text-[#1a0b3b]">
-                {typedName.trim()}
-              </span>
-              <span className="agreement-signature-badge rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                Signed electronically
-              </span>
-            </div>
-          )}
-        </div>
-      ) : (
+      {mode === "draw" ? (
         <div className="agreement-signature-canvas-wrap relative overflow-hidden rounded-xl border border-dashed border-violet-300 bg-white">
           <canvas
             id={id}
@@ -233,6 +254,46 @@ export function AgreementSignature({
             <span className="agreement-signature-placeholder pointer-events-none absolute inset-0 grid place-items-center text-xs text-slate-400">
               Draw your signature here with mouse or finger
             </span>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-2">
+          <input
+            id={id}
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={handleFileUpload}
+            className="sr-only"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex min-h-[76px] w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-violet-300 bg-white px-3 py-3 text-xs text-slate-600 hover:bg-violet-50/40"
+          >
+            <span className="font-semibold text-primary">
+              {uploadedPreview ? "Replace signature image" : "Attach PNG or JPEG signature"}
+            </span>
+            <span className="text-[11px] text-slate-400">
+              Use a clear white background (PNG or JPEG)
+            </span>
+          </button>
+          {uploadError && (
+            <p className="text-xs font-medium text-destructive" role="alert">
+              {uploadError}
+            </p>
+          )}
+          {uploadedPreview && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-violet-300 bg-white px-3 py-2">
+              <img
+                src={uploadedPreview}
+                alt="Uploaded signature preview"
+                className="h-12 max-w-[220px] object-contain"
+              />
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                Signed electronically
+              </span>
+            </div>
           )}
         </div>
       )}

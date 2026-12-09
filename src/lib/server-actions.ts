@@ -2319,7 +2319,43 @@ export const submitAiOnboardingApplicationFn = createServerFn({ method: "POST" }
       // The application is stored; admin notification is best-effort.
     }
 
-    return { ok: true as const, applicationId: String(inserted.id) };
+    let pdfBase64: string | null = null;
+    let pdfFileName: string | null = null;
+    try {
+      const signedAt = new Date().toISOString();
+      const agreementRecord: SignedAgreementRecord = {
+        accepted: true,
+        signature: input.agreementSignature,
+        signed_at: signedAt,
+        version: "2026-v1",
+        summary: input.accountType === "buyer" ? BUYER_AGREEMENT_SUMMARY : SELLER_AGREEMENT_SUMMARY,
+      };
+      const agreements: ProfileAgreements =
+        input.accountType === "buyer"
+          ? { buyer_agreement: agreementRecord }
+          : { seller_agreement: agreementRecord };
+      const pdf = await generateSignedAgreementsPdfBytes({
+        fullName: input.fullLegalName,
+        email: input.email,
+        accountType: input.accountType,
+        stateCode: input.stateCode,
+        signedAt,
+        referenceId: String(inserted.id),
+        buyerAgreement: agreements.buyer_agreement,
+        sellerAgreement: agreements.seller_agreement,
+      });
+      pdfBase64 = uint8ArrayToBase64(pdf.bytes);
+      pdfFileName = pdf.fileName;
+    } catch {
+      // Best-effort PDF generation on submission
+    }
+
+    return {
+      ok: true as const,
+      applicationId: String(inserted.id),
+      pdfBase64,
+      pdfFileName,
+    };
   });
 
 // -----------------------------------------------------------------------------
