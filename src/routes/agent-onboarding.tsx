@@ -429,14 +429,29 @@ function AgentOnboardingPage() {
             aria-label="Take a photo of your government ID"
           />
 
-          <button
-            type="button"
-            className="secondary-action"
-            onClick={() => cameraInputRef.current?.click()}
-          >
-            <Camera className="mr-1.5 inline h-4 w-4" aria-hidden="true" />
-            Use camera instead
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="secondary-action flex-1"
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              <Camera className="mr-1.5 inline h-4 w-4" aria-hidden="true" />
+              Use camera instead
+            </button>
+            {file && (
+              <button
+                type="button"
+                className="secondary-action flex-1"
+                onClick={() => {
+                  setIssues([]);
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload className="mr-1.5 inline h-4 w-4" aria-hidden="true" />
+                Re-upload ID
+              </button>
+            )}
+          </div>
 
           {file && (
             <p className="text-xs text-muted-foreground">
