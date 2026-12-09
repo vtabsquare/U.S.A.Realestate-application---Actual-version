@@ -180,12 +180,16 @@ function InstitutionalLandingPage() {
   }, []);
 
   useEffect(() => {
+    if (!user) {
+      setHeroMode("landing");
+      return;
+    }
     if (heroPaused) return;
     const switcher = window.setInterval(() => {
       setHeroMode((prev) => (prev === "landing" ? "regional_stats" : "landing"));
     }, 5000);
     return () => window.clearInterval(switcher);
-  }, [heroPaused]);
+  }, [user, heroPaused]);
 
   function scrollToMarketplace() {
     document.getElementById("marketplace-section")?.scrollIntoView({
@@ -211,9 +215,10 @@ function InstitutionalLandingPage() {
     { label: "PLATFORMS", value: "WEB + ANDROID PWA / APK" },
   ];
 
+  const effectiveHeroMode = user ? heroMode : "landing";
   const activeSlide = HERO_REEL[reelIdx] ?? HERO_REEL[0]!;
   const heroBackdropSrc =
-    heroMode === "regional_stats" && regionalData.heroAd?.image_url
+    effectiveHeroMode === "regional_stats" && regionalData.heroAd?.image_url
       ? regionalData.heroAd.image_url
       : activeSlide.src;
 
@@ -316,44 +321,46 @@ function InstitutionalLandingPage() {
           <ArchitecturalBlueprintOverlay />
 
           <div className="hero-doppel-inner">
-            {/* 5-Second Animated Stage Switcher + Progress Bar */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-slate-950/55 p-1 backdrop-blur-md">
-                <button
-                  type="button"
-                  onClick={() => setHeroMode("landing")}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
-                    heroMode === "landing"
-                      ? "bg-primary text-white shadow-sm"
-                      : "text-slate-200 hover:text-white"
-                  }`}
-                >
-                  Platform Overview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHeroMode("regional_stats")}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
-                    heroMode === "regional_stats"
-                      ? "bg-primary text-white shadow-sm"
-                      : "text-slate-200 hover:text-white"
-                  }`}
-                >
-                  {regionalData.activeStateName} Market &amp; Stats
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHeroPaused((p) => !p)}
-                  aria-label={heroPaused ? "Resume 5-second rotation" : "Pause 5-second rotation"}
-                  className="grid h-7 w-7 place-items-center rounded-full text-slate-200 hover:bg-white/10 hover:text-white"
-                >
-                  {heroPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                </button>
+            {/* 5-Second Animated Stage Switcher (signed-in users only) */}
+            {user && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-slate-950/55 p-1 backdrop-blur-md">
+                  <button
+                    type="button"
+                    onClick={() => setHeroMode("landing")}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                      effectiveHeroMode === "landing"
+                        ? "bg-primary text-white shadow-sm"
+                        : "text-slate-200 hover:text-white"
+                    }`}
+                  >
+                    Platform Overview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHeroMode("regional_stats")}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                      effectiveHeroMode === "regional_stats"
+                        ? "bg-primary text-white shadow-sm"
+                        : "text-slate-200 hover:text-white"
+                    }`}
+                  >
+                    {regionalData.activeStateName} Market &amp; Stats
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHeroPaused((p) => !p)}
+                    aria-label={heroPaused ? "Resume 5-second rotation" : "Pause 5-second rotation"}
+                    className="grid h-7 w-7 place-items-center rounded-full text-slate-200 hover:bg-white/10 hover:text-white"
+                  >
+                    {heroPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             <AnimatePresence mode="wait">
-              {heroMode === "regional_stats" ? (
+              {effectiveHeroMode === "regional_stats" ? (
                 <RegionalHeroStatsView key="regional_stats" data={regionalData} />
               ) : (
                 <motion.div
