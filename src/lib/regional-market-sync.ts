@@ -386,67 +386,79 @@ export async function isRegionalSyncDue(adminClient: SupabaseClient): Promise<bo
   return new Date(data.completed_at as string) < latestScheduledWindow;
 }
 
+let inFlightSync: Promise<MarketSyncResult> | null = null;
+
 /**
  * Daily scheduler runner: fetches verified state-level data from Zillow Research (ZHVI),
  * FHFA House Price Index, U.S. Census Bureau (ACS), and USDA NASS (when key is set).
- * Never fabricates data if an upstream source is unavailable.
+ * Deduplicates concurrent calls so multiple page loads never trigger parallel syncs.
  */
 export async function runRegionalMarketSync(
   adminClient: SupabaseClient,
   triggerType: "scheduled" | "manual",
 ): Promise<MarketSyncResult> {
-  const startedAt = new Date().toISOString();
-  const sourcesLabel = "Zillow ZHVI, FHFA HPI, U.S. Census ACS, USDA NASS";
+  if (inFlightSync) {
+    return inFlightSync;
+  }
 
-  const results = await Promise.allSettled([
-    syncZillowZhvi(adminClient),
-    syncFhfaHpi(adminClient),
-    syncCensusAcs(adminClient),
-    syncUsdaLandValues(adminClient),
-  ]);
+  inFlightSync = (async () => {
+    const startedAt = new Date().toISOString();
+    const sourcesLabel = "Zillow ZHVI, FHFA HPI, U.S. Census ACS, USDA NASS";
 
-  const names = ["Zillow ZHVI", "FHFA HPI", "Census ACS", "USDA NASS"];
-  let recordsUpdated = 0;
-  const notes: string[] = [];
-  let failures = 0;
+    const results = await Promise.allSettled([
+      syncZillowZhvi(adminClient),
+      syncFhfaHpi(adminClient),
+      syncCensusAcs(adminClient),
+      syncUsdaLandValues(adminClient),
+    ]);
 
-  results.forEach((res, idx) => {
-    if (res.status === "fulfilled") {
-      if (typeof res.value === "number") {
-        recordsUpdated += res.value;
-        notes.push(
-          idx === 3 && res.value === 0
-            ? "USDA NASS: skipped (add USDA_NASS_API_KEY to .env)"
-            : `${names[idx]}: ${res.value} updated`,
-        );
+    const names = ["Zillow ZHVI", "FHFA HPI", "Census ACS", "USDA NASS"];
+    let recordsUpdated = 0;
+    const notes: string[] = [];
+    let failures = 0;
+
+    results.forEach((res, idx) => {
+      if (res.status === "fulfilled") {
+        if (typeof res.value === "number") {
+          recordsUpdated += res.value;
+          notes.push(
+            idx === 3 && res.value === 0
+              ? "USDA NASS: skipped (add USDA_NASS_API_KEY to .env)"
+              : `${names[idx]}: ${res.value} updated`,
+          );
+        } else {
+          recordsUpdated += res.value.count;
+          notes.push(res.value.note);
+        }
       } else {
-        recordsUpdated += res.value.count;
-        notes.push(res.value.note);
+        failures += 1;
+        notes.push(`${names[idx]}: failed (${res.reason instanceof Error ? res.reason.message : "error"})`);
       }
-    } else {
-      failures += 1;
-      notes.push(`${names[idx]}: failed (${res.reason instanceof Error ? res.reason.message : "error"})`);
-    }
+    });
+
+    const status: "success" | "partial" | "failed" =
+      failures === 0 ? "success" : recordsUpdated > 0 ? "partial" : "failed";
+    const details = notes.join(" · ");
+
+    await adminClient.from("regional_data_sync_runs").insert({
+      trigger_type: triggerType,
+      source_name: sourcesLabel,
+      status,
+      records_updated: recordsUpdated,
+      details,
+      started_at: startedAt,
+      completed_at: new Date().toISOString(),
+    });
+
+    return {
+      ok: status !== "failed",
+      recordsUpdated,
+      sourceName: sourcesLabel,
+      details,
+    };
+  })().finally(() => {
+    inFlightSync = null;
   });
 
-  const status: "success" | "partial" | "failed" =
-    failures === 0 ? "success" : recordsUpdated > 0 ? "partial" : "failed";
-  const details = notes.join(" · ");
-
-  await adminClient.from("regional_data_sync_runs").insert({
-    trigger_type: triggerType,
-    source_name: sourcesLabel,
-    status,
-    records_updated: recordsUpdated,
-    details,
-    started_at: startedAt,
-    completed_at: new Date().toISOString(),
-  });
-
-  return {
-    ok: status !== "failed",
-    recordsUpdated,
-    sourceName: sourcesLabel,
-    details,
-  };
+  return inFlightSync;
 }

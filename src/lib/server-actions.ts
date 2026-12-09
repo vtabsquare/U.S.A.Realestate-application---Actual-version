@@ -4,6 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { isRegionalSyncDue, runRegionalMarketSync } from "@/lib/regional-market-sync";
 
 import {
+  base64ToUint8Array,
   createAgreementPdfFileName,
   generateSignedAgreementsPdfBytes,
   uint8ArrayToBase64,
@@ -13,6 +14,25 @@ import {
   SEPARATE_ROLE_ACCOUNT_MESSAGE,
   type RegistrationAccountType,
 } from "@/lib/auth-form-schemas";
+import {
+  aiOnboardingApplicationSchema,
+  EMPTY_EXTRACTED_FIELDS,
+  evaluateStripeMatch,
+  firstTimeOtpSchema,
+  mergeWithStripeRecord,
+  normalizeDateOfBirth,
+  normalizeDocumentNumber,
+  normalizePersonName,
+  prefilledKeysFrom,
+  sanitizeExtractedFields,
+  type AiFieldKey,
+  type AiOnboardingStatus,
+  type ExtractedIdFields,
+  type FieldSource,
+  type MockStripeIdentityRecordLike,
+  type StripeMatchStatus,
+} from "@/lib/ai-onboarding";
+import { resolveApproximateUsLocation } from "@/lib/us-states";
 import type { ProfileAgreements, SignedAgreementRecord } from "@/types/database";
 
 const REQUIRED_SIDES_BY_TYPE: Record<string, string[]> = {
@@ -616,12 +636,65 @@ export const submitIdentityServerFn = createServerFn({ method: "POST" })
         }
       }
 
+      // Non-blocking shared DB-match + OCR fallback verification on primary document
+      const primaryFile =
+        validatedFiles.find((f) => f.side === "front" || f.side === "identity_page") ??
+        validatedFiles[0];
+      let verificationNote = "User submitted government ID for manual review.";
+      if (primaryFile) {
+        try {
+          const check = await processIdentityDocumentWithDbAndOcr(
+            adminClient,
+            primaryFile.bytes,
+            primaryFile.mime,
+          );
+          if (check.linkedRecord) {
+            verificationNote = `User submitted government ID · Stripe DB ${check.stripeMatchStatus} (${check.linkedRecord.stripe_reference_id}).`;
+          } else if (check.prefilledFieldKeys.length > 0) {
+            verificationNote = `User submitted government ID · OCR extracted ${check.prefilledFieldKeys.length} field(s).`;
+          }
+
+          // Auto-populate Preferred US Location from Government ID if not already set.
+          const detectedState = normalizeUsStateCode(check.mergedFields.stateCode);
+          const detectedCity = check.mergedFields.city.trim();
+          const detectedZip = check.mergedFields.zipCode.trim();
+          if (detectedState && detectedCity) {
+            const { data: existingLoc } = await adminClient
+              .from("user_locations")
+              .select("user_id")
+              .eq("user_id", user.id)
+              .maybeSingle();
+            if (!existingLoc) {
+              const resolved = resolveApproximateUsLocation(
+                detectedState,
+                detectedCity,
+                detectedZip || undefined,
+              );
+              await adminClient.from("user_locations").upsert({
+                user_id: user.id,
+                entry_mode: "manual",
+                location_label: resolved.label,
+                state_code: detectedState,
+                city: detectedCity,
+                zip_code: detectedZip || null,
+                latitude: resolved.latitude,
+                longitude: resolved.longitude,
+                radius_miles: 25,
+                location_confirmed: true,
+              });
+            }
+          }
+        } catch {
+          // Never block manual ID submission if DB/OCR enrichment fails.
+        }
+      }
+
       await adminClient.from("identity_review_audit").insert({
         submission_id: submissionId,
         reviewer_id: null,
         previous_status: latestSub?.status ?? "not_started",
         new_status: "pending_review",
-        reason: "User submitted government ID for manual review.",
+        reason: verificationNote,
       });
     } catch (err) {
       if (uploadedPaths.length > 0) {
@@ -1545,4 +1618,1280 @@ export const adminTriggerRegionalSyncFn = createServerFn({ method: "POST" })
       return { ok: false, error: "Administrator access required." };
     }
     return runRegionalMarketSync(adminClient, "manual");
+  });
+
+// =============================================================================
+// 8. AI Document-First Onboarding Agent (additive — see database/006_ai_onboarding_agent.sql)
+// =============================================================================
+const AI_ONBOARDING_BUCKET = "identity-documents";
+const AI_ONBOARDING_FOLDER = "agent-onboarding";
+const EXTRACTION_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour to review & submit
+const LOVABLE_AI_GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
+const DEFAULT_LOVABLE_VISION_MODEL = "google/gemini-2.5-flash";
+
+const BUYER_AGREEMENT_SUMMARY =
+  "Buyer commits to purchase and complete closing on any property won through auction bidding on OpenBid.";
+const SELLER_AGREEMENT_SUMMARY =
+  "Seller commits to sell the property if won by a buyer via bidding and will not sell the property apart outside the OpenBid auction.";
+
+const EXTENSION_TO_MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+};
+
+interface ExtractionTokenPayload {
+  v: 1;
+  storagePath: string;
+  aiFields: ExtractedIdFields;
+  mergedFields: ExtractedIdFields;
+  sources: Partial<Record<AiFieldKey, FieldSource>>;
+  prefilledFieldKeys: AiFieldKey[];
+  stripeMatchStatus: StripeMatchStatus;
+  mockStripeRecordId: string | null;
+  stripeReferenceId: string | null;
+  file: { mime: string; size: number; sha256: string };
+  model: string | null;
+  issuedAt: number;
+}
+
+export interface AiOnboardingStripeSummary {
+  id: string;
+  fullLegalName: string;
+  dateOfBirth: string;
+  documentNumber: string;
+  address: string;
+  verificationStatus: "verified" | "requires_review";
+  referenceId: string;
+}
+
+export interface AiOnboardingAdminRow {
+  id: string;
+  email: string;
+  accountType: "buyer" | "seller";
+  documentType: string;
+  status: AiOnboardingStatus;
+  stripeMatchStatus: StripeMatchStatus;
+  aiFields: ExtractedIdFields;
+  mergedFields: ExtractedIdFields;
+  fieldSources: Partial<Record<AiFieldKey, FieldSource>>;
+  prefilledFields: string[];
+  submitted: {
+    fullLegalName: string;
+    dateOfBirth: string;
+    documentNumber: string;
+    addressLine: string;
+    city: string;
+    stateCode: string;
+    zipCode: string;
+  };
+  stripeRecord: AiOnboardingStripeSummary | null;
+  agreementAccepted: boolean;
+  hasDrawnSignature: boolean;
+  rejectionReason: string | null;
+  reviewedAt: string | null;
+  otpSentAt: string | null;
+  authUserId: string | null;
+  createdAt: string;
+}
+
+function textToBase64(value: string): string {
+  return uint8ArrayToBase64(new TextEncoder().encode(value));
+}
+
+function base64ToText(value: string): string {
+  return new TextDecoder().decode(base64ToUint8Array(value));
+}
+
+async function hmacHex(message: string): Promise<string> {
+  const secret = getServerEnv("SUPABASE_SERVICE_ROLE_KEY");
+  if (!secret) throw new Error("Server missing SUPABASE_SERVICE_ROLE_KEY.");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(`${secret}:openbid-ai-onboarding:v1`),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Signs the extraction result so the client cannot tamper with AI / Stripe output before submit. */
+async function signExtractionToken(payload: ExtractionTokenPayload): Promise<string> {
+  const body = textToBase64(JSON.stringify(payload));
+  return `${body}.${await hmacHex(body)}`;
+}
+
+async function verifyExtractionToken(token: string): Promise<ExtractionTokenPayload | null> {
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  if (!constantTimeEqual(await hmacHex(body), sig)) return null;
+  try {
+    const payload = JSON.parse(base64ToText(body)) as ExtractionTokenPayload;
+    if (payload.v !== 1 || Date.now() - payload.issuedAt > EXTRACTION_TOKEN_TTL_MS) return null;
+    if (!payload.storagePath.startsWith(`${AI_ONBOARDING_FOLDER}/`)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function escapeIlike(value: string): string {
+  return value.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
+
+async function requireAdminCaller(
+  adminClient: SupabaseClient,
+  accessToken: string,
+): Promise<{ id: string; email?: string | undefined }> {
+  const caller = await verifyAccessToken(adminClient, accessToken);
+  const roles = await getUserRoleCodes(adminClient, caller.id);
+  if (!roles.includes("admin") && !roles.includes("super_admin")) {
+    throw new Error("Forbidden: Admin authorization required.");
+  }
+  return caller;
+}
+
+function getAppOrigin(): string {
+  const configured = getServerEnv("VITE_APP_URL") || "http://localhost:3000";
+  try {
+    return new URL(configured).origin;
+  } catch {
+    return "http://localhost:3000";
+  }
+}
+
+const ID_OCR_SYSTEM_PROMPT =
+  "You are an identity-document verification and OCR agent for a US real estate marketplace. First determine if the image clearly shows a US government-issued photo ID (driver's license, state ID, or passport — including clearly-marked sample/mock test IDs). Set isValidGovernmentId to false and provide a brief rejectionReason if the image is a random photo, selfie without an ID card, landscape, animal, receipt, blank image, or unrelated document. If isValidGovernmentId is true, report exactly what is printed. Never guess: use an empty string for anything unreadable or absent. Dates must be YYYY-MM-DD. stateCode is the 2-letter USPS code of the holder's address (for passports, leave address fields empty if not printed).";
+
+function parseIdValidity(raw: unknown): { isValid: boolean; reason: string } {
+  if (!raw || typeof raw !== "object") return { isValid: false, reason: "" };
+  const rec = raw as Record<string, unknown>;
+  if (rec["isValidGovernmentId"] === false) {
+    const reason =
+      typeof rec["rejectionReason"] === "string" && rec["rejectionReason"].trim()
+        ? rec["rejectionReason"].trim()
+        : "The uploaded image does not appear to be a valid US government-issued ID.";
+    return { isValid: false, reason };
+  }
+  return { isValid: true, reason: "" };
+}
+
+async function extractIdFieldsWithGemini(
+  bytes: Uint8Array,
+  mime: string,
+  geminiKey: string,
+): Promise<{ fields: ExtractedIdFields; model: string } | { error: string; invalidId?: boolean }> {
+  const model = getServerEnv("GEMINI_MODEL") || "gemini-2.5-flash";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: ID_OCR_SYSTEM_PROMPT }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: 'Verify whether this image is a valid US government ID and extract its fields. Return ONLY valid JSON with keys: isValidGovernmentId (boolean), rejectionReason (string, empty if valid), fullLegalName, dateOfBirth (YYYY-MM-DD), documentType ("us_drivers_license" | "us_state_id" | "us_passport" | ""), documentNumber, addressLine, city, stateCode (2-letter USPS code), zipCode (5-digit ZIP).',
+              },
+              {
+                inlineData: {
+                  mimeType: mime,
+                  data: uint8ArrayToBase64(bytes),
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+  } catch {
+    return { error: "Could not reach Gemini AI. Please fill in the fields manually." };
+  }
+
+  if (res.status === 429) {
+    return { error: "Gemini AI is busy right now. Wait a moment and upload again, or fill in the fields manually." };
+  }
+  if (!res.ok) {
+    return { error: `Gemini AI extraction failed (${res.status}). Please fill in the fields manually.` };
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  let raw: unknown = null;
+  try {
+    const match = /\{[\s\S]*\}/.exec(text);
+    raw = match ? JSON.parse(match[0]) : JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    return { error: "Gemini AI could not read this ID. Try a sharper, well-lit photo." };
+  }
+  const validity = parseIdValidity(raw);
+  if (!validity.isValid) {
+    return { error: validity.reason, invalidId: true };
+  }
+  return { fields: sanitizeExtractedFields(raw), model };
+}
+
+/** Calls the Lovable AI gateway (or direct Gemini API if GEMINI_API_KEY is set) with the ID image. */
+async function extractIdFieldsWithVisionAi(
+  bytes: Uint8Array,
+  mime: string,
+): Promise<{ fields: ExtractedIdFields; model: string } | { error: string; invalidId?: boolean }> {
+  const apiKey = getServerEnv("LOVABLE_API_KEY");
+  if (!apiKey) {
+    const geminiKey = getServerEnv("GEMINI_API_KEY");
+    if (geminiKey) {
+      return extractIdFieldsWithGemini(bytes, mime, geminiKey);
+    }
+    return {
+      error:
+        "AI extraction is not configured on the server (set GEMINI_API_KEY or LOVABLE_API_KEY). Please fill in the fields manually.",
+    };
+  }
+  const model = getServerEnv("LOVABLE_AI_MODEL") || DEFAULT_LOVABLE_VISION_MODEL;
+  const dataUrl = `data:${mime};base64,${uint8ArrayToBase64(bytes)}`;
+
+  let res: Response;
+  try {
+    res = await fetch(LOVABLE_AI_GATEWAY_URL, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          {
+            role: "system",
+            content: ID_OCR_SYSTEM_PROMPT,
+          },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Extract the identity fields from this government ID." },
+              { type: "image_url", image_url: { url: dataUrl } },
+            ],
+          },
+        ],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "report_id_fields",
+              description: "Report the fields read from the government ID image.",
+              parameters: {
+                type: "object",
+                properties: {
+                  fullLegalName: { type: "string", description: "First Middle Last as printed" },
+                  dateOfBirth: { type: "string", description: "YYYY-MM-DD" },
+                  documentType: {
+                    type: "string",
+                    enum: ["us_drivers_license", "us_state_id", "us_passport", ""],
+                  },
+                  documentNumber: { type: "string", description: "DL / ID / passport number" },
+                  addressLine: { type: "string", description: "Street address line" },
+                  city: { type: "string" },
+                  stateCode: { type: "string", description: "2-letter US state code" },
+                  zipCode: { type: "string", description: "5-digit ZIP" },
+                },
+                required: [
+                  "fullLegalName",
+                  "dateOfBirth",
+                  "documentType",
+                  "documentNumber",
+                  "addressLine",
+                  "city",
+                  "stateCode",
+                  "zipCode",
+                ],
+                additionalProperties: false,
+              },
+            },
+          },
+        ],
+        tool_choice: { type: "function", function: { name: "report_id_fields" } },
+      }),
+    });
+  } catch {
+    return { error: "Could not reach the AI agent. Please fill in the fields manually." };
+  }
+
+  if (res.status === 429) {
+    return { error: "The AI agent is busy right now. Wait a moment and upload again, or fill in the fields manually." };
+  }
+  if (res.status === 402) {
+    return { error: "AI credits are exhausted for this workspace. Please fill in the fields manually." };
+  }
+  if (!res.ok) {
+    return { error: `AI extraction failed (${res.status}). Please fill in the fields manually.` };
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{
+      message?: {
+        content?: string | null;
+        tool_calls?: Array<{ function?: { arguments?: string } }>;
+      };
+    }>;
+  };
+  const message = json.choices?.[0]?.message;
+  let raw: unknown = null;
+  const args = message?.tool_calls?.[0]?.function?.arguments;
+  try {
+    if (args) {
+      raw = JSON.parse(args);
+    } else if (message?.content) {
+      const match = /\{[\s\S]*\}/.exec(message.content);
+      raw = match ? JSON.parse(match[0]) : null;
+    }
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    return { error: "The AI agent could not read this ID. Try a sharper, well-lit photo." };
+  }
+  return { fields: sanitizeExtractedFields(raw), model };
+}
+
+const MOCK_STRIPE_COLUMNS =
+  "id, full_legal_name, date_of_birth, document_type, document_number, address_line, city, state_code, zip_code, stripe_verification_status, stripe_reference_id";
+
+async function findMockStripeRecord(
+  adminClient: SupabaseClient,
+  fields: ExtractedIdFields,
+): Promise<MockStripeIdentityRecordLike | null> {
+  if (fields.documentNumber) {
+    const { data } = await adminClient
+      .from("mock_stripe_identity_records")
+      .select(MOCK_STRIPE_COLUMNS)
+      .eq("document_number", normalizeDocumentNumber(fields.documentNumber))
+      .maybeSingle();
+    if (data) return data as MockStripeIdentityRecordLike;
+  }
+
+  if (fields.fullLegalName && fields.dateOfBirth) {
+    const { data } = await adminClient
+      .from("mock_stripe_identity_records")
+      .select(MOCK_STRIPE_COLUMNS)
+      .eq("date_of_birth", fields.dateOfBirth);
+    const wanted = normalizePersonName(fields.fullLegalName);
+    const hit = ((data ?? []) as MockStripeIdentityRecordLike[]).find(
+      (r) => normalizePersonName(r.full_legal_name) === wanted,
+    );
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function toStripeSummary(record: MockStripeIdentityRecordLike): AiOnboardingStripeSummary {
+  return {
+    id: record.id,
+    fullLegalName: record.full_legal_name,
+    dateOfBirth: normalizeDateOfBirth(record.date_of_birth),
+    documentNumber: record.document_number,
+    address: `${record.address_line}, ${record.city}, ${record.state_code} ${record.zip_code}`,
+    verificationStatus: record.stripe_verification_status,
+    referenceId: record.stripe_reference_id,
+  };
+}
+
+async function findMockStripeRecordByHint(
+  adminClient: SupabaseClient,
+  fileName: string | undefined,
+): Promise<MockStripeIdentityRecordLike | null> {
+  if (!fileName) return null;
+  const upper = fileName.toUpperCase();
+  const { data } = await adminClient
+    .from("mock_stripe_identity_records")
+    .select(MOCK_STRIPE_COLUMNS);
+  const rows = (data ?? []) as MockStripeIdentityRecordLike[];
+  return (
+    rows.find(
+      (r) =>
+        upper.includes(r.document_number.toUpperCase()) ||
+        upper.includes(r.stripe_reference_id.toUpperCase()),
+    ) ?? null
+  );
+}
+
+/**
+ * Shared ID verification pipeline used by BOTH AI onboarding and manual ID submission:
+ * 1. Checks `mock_stripe_identity_records` DB first.
+ * 2. Falls back to OCR scanning (`extractIdFieldsWithVisionAi`) if no direct DB match,
+ *    then cross-checks OCR output against the DB.
+ */
+async function processIdentityDocumentWithDbAndOcr(
+  adminClient: SupabaseClient,
+  bytes: Uint8Array,
+  mime: string,
+  fileName?: string,
+) {
+  // Always inspect the image with AI first to verify it is a valid government ID.
+  const extraction = await extractIdFieldsWithVisionAi(bytes, mime);
+  if ("error" in extraction && extraction.invalidId) {
+    return {
+      invalidIdError: extraction.error,
+      aiFields: { ...EMPTY_EXTRACTED_FIELDS },
+      mergedFields: { ...EMPTY_EXTRACTED_FIELDS },
+      sources: {},
+      prefilledFieldKeys: [] as AiFieldKey[],
+      stripeMatchStatus: "no_match" as const,
+      linkedRecord: null,
+      model: null as string | null,
+      aiWarning: extraction.error,
+    };
+  }
+
+  const aiFields = "fields" in extraction ? extraction.fields : { ...EMPTY_EXTRACTED_FIELDS };
+  const aiWarning = "error" in extraction ? extraction.error : null;
+
+  const record =
+    (await findMockStripeRecord(adminClient, aiFields)) ??
+    (await findMockStripeRecordByHint(adminClient, fileName));
+  const stripeMatchStatus = evaluateStripeMatch(aiFields, record);
+  const { fields: mergedFields, sources } = mergeWithStripeRecord(
+    aiFields,
+    record,
+    stripeMatchStatus,
+  );
+  const prefilledFieldKeys = prefilledKeysFrom(mergedFields);
+  const linkedRecord = stripeMatchStatus === "no_match" ? null : record;
+
+  return {
+    invalidIdError: null as string | null,
+    aiFields,
+    mergedFields,
+    sources,
+    prefilledFieldKeys,
+    stripeMatchStatus,
+    linkedRecord,
+    model: "model" in extraction ? extraction.model : null,
+    aiWarning,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// 8a. Public: upload ID → DB match first, OCR fallback → Mock Stripe verification
+// -----------------------------------------------------------------------------
+export const extractAndVerifyIdDocumentFn = createServerFn({ method: "POST" })
+  .inputValidator((data: FormData) => data)
+  .handler(async ({ data: formData }) => {
+    const fileEntry = formData.get("idImage");
+    if (!(fileEntry instanceof File)) {
+      return { error: "Upload a photo or scan of the front of your government ID." };
+    }
+    if (fileEntry.size <= 0 || fileEntry.size > MAX_FILE_SIZE_BYTES) {
+      return { error: "The ID image must be smaller than 10 MB." };
+    }
+    const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+    const detected = detectImageFormat(bytes);
+    if (!detected) {
+      return { error: "Invalid image content. The file must be a JPEG, PNG, or WebP image." };
+    }
+
+    const adminClient = getServiceClient();
+    const hashBuf = await crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer);
+    const sha256 = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    const storagePath = `${AI_ONBOARDING_FOLDER}/${crypto.randomUUID()}/front.${detected.ext}`;
+    const { error: uploadErr } = await adminClient.storage
+      .from(AI_ONBOARDING_BUCKET)
+      .upload(storagePath, bytes, { contentType: detected.mime, upsert: false });
+    if (uploadErr) {
+      return { error: "Secure upload of your ID image failed. Please try again." };
+    }
+
+    const {
+      invalidIdError,
+      aiFields,
+      mergedFields,
+      sources,
+      prefilledFieldKeys,
+      stripeMatchStatus,
+      linkedRecord,
+      model,
+      aiWarning,
+    } = await processIdentityDocumentWithDbAndOcr(
+      adminClient,
+      bytes,
+      detected.mime,
+      fileEntry.name,
+    );
+
+    if (invalidIdError) {
+      await adminClient.storage.from(AI_ONBOARDING_BUCKET).remove([storagePath]);
+      return { error: invalidIdError };
+    }
+
+    if (!linkedRecord || stripeMatchStatus === "no_match") {
+      await adminClient.storage.from(AI_ONBOARDING_BUCKET).remove([storagePath]);
+      return {
+        error:
+          "No matching account was found in our verification database for this government ID. Please upload a matching ID or use standard registration.",
+      };
+    }
+
+    const extractionToken = await signExtractionToken({
+      v: 1,
+      storagePath,
+      aiFields,
+      mergedFields,
+      sources,
+      prefilledFieldKeys,
+      stripeMatchStatus,
+      mockStripeRecordId: linkedRecord?.id ?? null,
+      stripeReferenceId: linkedRecord?.stripe_reference_id ?? null,
+      file: { mime: detected.mime, size: bytes.length, sha256 },
+      model,
+      issuedAt: Date.now(),
+    });
+
+    return {
+      ok: true as const,
+      extractionToken,
+      storagePath,
+      extractedFields: mergedFields,
+      fieldSources: sources,
+      prefilledFieldKeys,
+      stripeMatchStatus,
+      mockStripeRecordId: linkedRecord?.id ?? null,
+      stripeReferenceId: linkedRecord?.stripe_reference_id ?? null,
+      stripeVerificationStatus: linkedRecord?.stripe_verification_status ?? null,
+      aiWarning,
+    };
+  });
+
+// -----------------------------------------------------------------------------
+// 8b. Public: submit the user-reviewed application for admin approval
+// -----------------------------------------------------------------------------
+export const submitAiOnboardingApplicationFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      extractionToken: string;
+      email: string;
+      accountType: string;
+      fullLegalName: string;
+      dateOfBirth: string;
+      documentType: string;
+      documentNumber: string;
+      addressLine: string;
+      city: string;
+      stateCode: string;
+      zipCode: string;
+      agreementAccepted: boolean;
+      agreementSignature: string;
+      termsAccepted: boolean;
+      privacyAcknowledged: boolean;
+    }) => data,
+  )
+  .handler(async ({ data }) => {
+    const token = await verifyExtractionToken(String(data.extractionToken ?? ""));
+    if (!token) {
+      return { error: "Your ID scan session expired. Please upload your ID again." };
+    }
+
+    const parsed = aiOnboardingApplicationSchema.safeParse(data);
+    if (!parsed.success) {
+      return { error: parsed.error.issues.map((i) => i.message).join(" ") };
+    }
+    const input = parsed.data;
+    const adminClient = getServiceClient();
+
+    const { data: existingProfile } = await adminClient
+      .from("profiles")
+      .select("id")
+      .ilike("email", escapeIlike(input.email))
+      .limit(1);
+    if (existingProfile && existingProfile.length > 0) {
+      return {
+        error:
+          "An OpenBid account already exists for this email. Sign in instead, or use a different email address.",
+      };
+    }
+
+    const { data: openApp } = await adminClient
+      .from("ai_onboarding_applications")
+      .select("id")
+      .ilike("email", escapeIlike(input.email))
+      .eq("status", "pending_admin_approval")
+      .limit(1);
+    if (openApp && openApp.length > 0) {
+      return { error: "An application for this email is already awaiting admin approval." };
+    }
+
+    const { data: inserted, error: insertErr } = await adminClient
+      .from("ai_onboarding_applications")
+      .insert({
+        email: input.email,
+        account_type: input.accountType,
+        document_type: input.documentType,
+        storage_path: token.storagePath,
+        ai_extracted_json: {
+          ai_fields: token.aiFields,
+          merged_fields: token.mergedFields,
+          field_sources: token.sources,
+          stripe_reference_id: token.stripeReferenceId,
+          file: token.file,
+          model: token.model,
+          extracted_at: new Date(token.issuedAt).toISOString(),
+          terms_accepted: input.termsAccepted,
+          privacy_acknowledged: input.privacyAcknowledged,
+        },
+        ai_prefilled_fields: token.prefilledFieldKeys,
+        mock_stripe_record_id: token.mockStripeRecordId,
+        stripe_match_status: token.stripeMatchStatus,
+        submitted_full_name: input.fullLegalName,
+        submitted_dob: normalizeDateOfBirth(input.dateOfBirth),
+        submitted_document_number: normalizeDocumentNumber(input.documentNumber),
+        submitted_address: input.addressLine || null,
+        submitted_city: input.city,
+        submitted_state_code: input.stateCode,
+        submitted_zip_code: input.zipCode,
+        agreement_accepted: input.agreementAccepted,
+        agreement_signature: input.agreementSignature,
+        status: "pending_admin_approval",
+      })
+      .select("id")
+      .single();
+
+    if (insertErr || !inserted) {
+      if (insertErr?.code === "23505") {
+        return { error: "An application for this email is already awaiting admin approval." };
+      }
+      return {
+        error: insertErr?.message
+          ? `Failed to submit your application: ${insertErr.message}`
+          : "Failed to submit your application. Please try again.",
+      };
+    }
+
+    try {
+      const origin = getAppOrigin();
+      const admins = await getActiveAdminRecipients(adminClient);
+      await Promise.allSettled(
+        admins.map((admin) =>
+          sendBrevoEmail({
+            toEmail: admin.email,
+            toName: admin.name,
+            subject: `New AI onboarding application — ${input.fullLegalName}`,
+            title: "AI Onboarding Application Awaiting Approval",
+            paragraphs: [
+              `Applicant: ${input.fullLegalName} (${input.email})`,
+              `Role: ${input.accountType} · State: ${input.stateCode}`,
+              `Mock Stripe Identity: ${token.stripeMatchStatus.replace("_", " ")}${token.stripeReferenceId ? ` (${token.stripeReferenceId})` : ""}`,
+              "Open the Admin Console → AI Onboarding tab to inspect the ID and approve or reject.",
+            ],
+            ctaLabel: "Open AI Onboarding Queue",
+            ctaUrl: `${origin}/admin`,
+          }),
+        ),
+      );
+    } catch {
+      // The application is stored; admin notification is best-effort.
+    }
+
+    return { ok: true as const, applicationId: String(inserted.id) };
+  });
+
+// -----------------------------------------------------------------------------
+// 8c. Admin: list applications (with Mock Stripe record) for the review tab
+// -----------------------------------------------------------------------------
+export const adminListAiOnboardingApplicationsFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { accessToken: string }) => data)
+  .handler(async ({ data }) => {
+    const adminClient = getServiceClient();
+    try {
+      await requireAdminCaller(adminClient, data.accessToken);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Forbidden." };
+    }
+
+    const { data: rows, error } = await adminClient
+      .from("ai_onboarding_applications")
+      .select(`*, mock_stripe_identity_records(${MOCK_STRIPE_COLUMNS})`)
+      .order("created_at", { ascending: true })
+      .limit(500);
+
+    if (error) {
+      return {
+        error:
+          "Failed to load AI onboarding applications. Make sure database/006_ai_onboarding_agent.sql has been run.",
+      };
+    }
+
+    const applications: AiOnboardingAdminRow[] = ((rows ?? []) as Array<Record<string, unknown>>).map(
+      (row) => {
+        const extracted = (row["ai_extracted_json"] ?? {}) as Record<string, unknown>;
+        const rawStripe = row["mock_stripe_identity_records"];
+        const stripe = (Array.isArray(rawStripe) ? rawStripe[0] : rawStripe) as
+          | MockStripeIdentityRecordLike
+          | null
+          | undefined;
+        const signature = String(row["agreement_signature"] ?? "");
+        return {
+          id: String(row["id"]),
+          email: String(row["email"] ?? ""),
+          accountType: row["account_type"] === "seller" ? "seller" : "buyer",
+          documentType: String(row["document_type"] ?? ""),
+          status: row["status"] as AiOnboardingStatus,
+          stripeMatchStatus: row["stripe_match_status"] as StripeMatchStatus,
+          aiFields: sanitizeExtractedFields(extracted["ai_fields"]),
+          mergedFields: sanitizeExtractedFields(extracted["merged_fields"]),
+          fieldSources: (extracted["field_sources"] ?? {}) as Partial<Record<AiFieldKey, FieldSource>>,
+          prefilledFields: (row["ai_prefilled_fields"] as string[] | null) ?? [],
+          submitted: {
+            fullLegalName: String(row["submitted_full_name"] ?? ""),
+            dateOfBirth: String(row["submitted_dob"] ?? ""),
+            documentNumber: String(row["submitted_document_number"] ?? ""),
+            addressLine: String(row["submitted_address"] ?? ""),
+            city: String(row["submitted_city"] ?? ""),
+            stateCode: String(row["submitted_state_code"] ?? ""),
+            zipCode: String(row["submitted_zip_code"] ?? ""),
+          },
+          stripeRecord: stripe ? toStripeSummary(stripe) : null,
+          agreementAccepted: Boolean(row["agreement_accepted"]),
+          hasDrawnSignature: signature.startsWith("data:"),
+          rejectionReason: (row["rejection_reason"] as string | null) ?? null,
+          reviewedAt: (row["reviewed_at"] as string | null) ?? null,
+          otpSentAt: (row["otp_sent_at"] as string | null) ?? null,
+          authUserId: (row["auth_user_id"] as string | null) ?? null,
+          createdAt: String(row["created_at"] ?? ""),
+        };
+      },
+    );
+
+    return { applications };
+  });
+
+// -----------------------------------------------------------------------------
+// 8d. Admin: short-lived (60s) signed URL for the uploaded ID image
+// -----------------------------------------------------------------------------
+export const adminGetAiOnboardingDocumentUrlFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { accessToken: string; applicationId: string }) => data)
+  .handler(async ({ data }) => {
+    const adminClient = getServiceClient();
+    try {
+      await requireAdminCaller(adminClient, data.accessToken);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Forbidden." };
+    }
+    const { data: app } = await adminClient
+      .from("ai_onboarding_applications")
+      .select("storage_path")
+      .eq("id", data.applicationId)
+      .maybeSingle();
+    if (!app?.storage_path) return { error: "Application not found." };
+
+    const { data: signed, error } = await adminClient.storage
+      .from(AI_ONBOARDING_BUCKET)
+      .createSignedUrl(String(app.storage_path), 60);
+    if (error || !signed?.signedUrl) {
+      return { error: "Failed to generate temporary document view URL." };
+    }
+    return { signedUrl: signed.signedUrl };
+  });
+
+async function sendFirstTimeOtpEmail(
+  adminClient: SupabaseClient,
+  email: string,
+  fullName: string,
+): Promise<{ ok: true } | { error: string }> {
+  const origin = getAppOrigin();
+  const { data: linkData, error } = await adminClient.auth.admin.generateLink({
+    type: "magiclink",
+    email,
+    options: { redirectTo: `${origin}/first-time-login` },
+  });
+  if (error || !linkData?.properties?.email_otp) {
+    return { error: error?.message || "Unable to generate a one-time login code." };
+  }
+  const otpCode = linkData.properties.email_otp;
+  try {
+    await sendBrevoEmail({
+      toEmail: email,
+      toName: fullName,
+      subject: `Your OpenBid account is approved — login code ${otpCode}`,
+      title: "Your account has been approved",
+      paragraphs: [
+        `Hello ${fullName}, an OpenBid administrator has approved your Government ID application.`,
+        `Your one-time login code is: ${otpCode}`,
+        "Open the First-time Login page, enter your email address and this code, then create your permanent password.",
+        "Your identity is already verified and your location was filled in from your ID. After setting your password you only need to complete your Buyer/Seller preferences.",
+        "This code expires shortly. If it expires, request a new code from the First-time Login page.",
+      ],
+      ctaLabel: "Open First-time Login",
+      ctaUrl: `${origin}/first-time-login?email=${encodeURIComponent(email)}`,
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to send OTP email via Brevo." };
+  }
+  return { ok: true };
+}
+
+// -----------------------------------------------------------------------------
+// 8e. Admin: approve → create Auth user, verified ID, location, agreements, OTP
+// -----------------------------------------------------------------------------
+export const adminApproveAiOnboardingFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { accessToken: string; applicationId: string }) => data)
+  .handler(async ({ data }) => {
+    const adminClient = getServiceClient();
+    let caller: { id: string };
+    try {
+      caller = await requireAdminCaller(adminClient, data.accessToken);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Forbidden." };
+    }
+
+    const { data: app, error: appErr } = await adminClient
+      .from("ai_onboarding_applications")
+      .select("*")
+      .eq("id", data.applicationId)
+      .maybeSingle();
+    if (appErr || !app) return { error: "Application not found." };
+    if (app.status !== "pending_admin_approval") {
+      return { error: `This application is already ${String(app.status).replaceAll("_", " ")}.` };
+    }
+
+    const email = String(app.email).trim().toLowerCase();
+    const fullName = String(app.submitted_full_name).trim();
+    const accountType: RegistrationAccountType = app.account_type === "seller" ? "seller" : "buyer";
+    const stateCode = normalizeUsStateCode(app.submitted_state_code);
+    if (!stateCode) {
+      return { error: "Application has no valid US state. Reject it and ask the applicant to resubmit." };
+    }
+
+    const { data: existingProfile } = await adminClient
+      .from("profiles")
+      .select("id")
+      .ilike("email", escapeIlike(email))
+      .limit(1);
+    if (existingProfile && existingProfile.length > 0) {
+      return {
+        error:
+          "An account with this email already exists. Reject this application and ask the applicant to sign in instead.",
+      };
+    }
+
+    // 1. Create the Auth user with a random internal password the user never sees.
+    const randomBytes = crypto.getRandomValues(new Uint8Array(32));
+    const tempPassword = `${Array.from(randomBytes, (b) => b.toString(16).padStart(2, "0")).join("")}Aa1!`;
+    const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
+      email,
+      password: tempPassword,
+      email_confirm: true,
+      user_metadata: {
+        full_legal_name: fullName,
+        account_type: accountType,
+        state_code: stateCode,
+        terms_accepted: true,
+        privacy_acknowledged: true,
+        must_set_password: true,
+        onboarding_source: "ai_document_agent",
+      },
+    });
+    if (createErr || !created?.user) {
+      return { error: createErr?.message || "Unable to create the user account." };
+    }
+    const userId = created.user.id;
+    const now = new Date().toISOString();
+    const oldPath = String(app.storage_path);
+    let movedToPath: string | null = null;
+
+    try {
+      // 2. Signed agreement record + PDF (mirrors /register).
+      const signature = String(app.agreement_signature ?? "").trim();
+      const agreementRecord: SignedAgreementRecord = {
+        accepted: true,
+        signature,
+        signed_at: String(app.created_at ?? now),
+        version: "2026-v1",
+        summary: accountType === "buyer" ? BUYER_AGREEMENT_SUMMARY : SELLER_AGREEMENT_SUMMARY,
+      };
+      const agreements: ProfileAgreements =
+        accountType === "buyer"
+          ? { buyer_agreement: agreementRecord }
+          : { seller_agreement: agreementRecord };
+      const eSignature = `${accountType === "buyer" ? "Buyer" : "Seller"} Agreement (${signature.startsWith("data:") ? "Drawn e-signature" : signature})`;
+
+      try {
+        const pdf = await generateSignedAgreementsPdfBytes({
+          fullName,
+          email,
+          accountType,
+          stateCode,
+          signedAt: agreementRecord.signed_at,
+          referenceId: userId,
+          buyerAgreement: agreements.buyer_agreement,
+          sellerAgreement: agreements.seller_agreement,
+        });
+        const pdfPath = `signed-agreements/${userId}/${pdf.fileName}`;
+        const { error: pdfErr } = await adminClient.storage
+          .from(AI_ONBOARDING_BUCKET)
+          .upload(pdfPath, pdf.bytes, { contentType: "application/pdf", upsert: true });
+        if (!pdfErr) agreements.pdf_path = pdfPath;
+        agreements.pdf_file_name = pdf.fileName;
+      } catch {
+        // The PDF is regenerated on demand by getAgreementPdfServerFn if needed.
+      }
+
+      // 3. Profile (created by the handle_new_user trigger) — state, agreements, flag.
+      const { error: profileErr } = await adminClient
+        .from("profiles")
+        .update({
+          full_legal_name: fullName,
+          account_type: accountType,
+          e_signature: eSignature,
+          preferences: {
+            state_code: stateCode,
+            agreements,
+            must_set_password: true,
+            onboarding_source: "ai_document_agent",
+            ai_onboarding_application_id: String(app.id),
+          },
+        })
+        .eq("id", userId);
+      if (profileErr) throw new Error(`Failed to record profile: ${profileErr.message}`);
+
+      // 4. Ensure the buyer/seller role exists (the signup trigger normally adds it).
+      const { data: roleRow } = await adminClient
+        .from("roles")
+        .select("id")
+        .eq("code", accountType)
+        .single();
+      if (roleRow) {
+        const { data: activeRole } = await adminClient
+          .from("user_roles")
+          .select("user_id")
+          .eq("user_id", userId)
+          .eq("role_id", roleRow.id)
+          .is("revoked_at", null)
+          .limit(1);
+        if (!activeRole || activeRole.length === 0) {
+          await adminClient.from("user_roles").insert({
+            user_id: userId,
+            role_id: roleRow.id,
+            assigned_by: caller.id,
+            assigned_at: now,
+            revoked_at: null,
+          });
+        }
+      }
+
+      // 5. Verified identity submission + document + append-only audit entry.
+      const submissionId = crypto.randomUUID();
+      const { error: subErr } = await adminClient.from("identity_submissions").insert({
+        id: submissionId,
+        user_id: userId,
+        document_type: app.document_type,
+        status: "verified",
+        attestation_confirmed: true,
+        reviewer_id: caller.id,
+        reviewed_at: now,
+        decision_reason: `Approved via AI Document-First Onboarding (Mock Stripe: ${String(app.stripe_match_status).replace("_", " ")}).`,
+        internal_notes: `ai_onboarding_application_id=${String(app.id)}`,
+      });
+      if (subErr) throw new Error(`Failed to record verified identity: ${subErr.message}`);
+
+      const fileMeta = ((app.ai_extracted_json ?? {}) as {
+        file?: { mime?: string; size?: number; sha256?: string };
+      }).file;
+      const ext = oldPath.split(".").pop() || "jpg";
+      const newPath = `${userId}/${submissionId}/${crypto.randomUUID()}.${ext}`;
+      const { error: moveErr } = await adminClient.storage
+        .from(AI_ONBOARDING_BUCKET)
+        .move(oldPath, newPath);
+      if (!moveErr) movedToPath = newPath;
+      const finalPath = movedToPath ?? oldPath;
+
+      const { error: docErr } = await adminClient.from("identity_documents").insert({
+        submission_id: submissionId,
+        user_id: userId,
+        document_side: app.document_type === "us_passport" ? "identity_page" : "front",
+        storage_path: finalPath,
+        mime_type: fileMeta?.mime || EXTENSION_TO_MIME[ext] || "image/jpeg",
+        file_size_bytes: Math.max(1, Number(fileMeta?.size ?? 1)),
+        sha256_hash: fileMeta?.sha256 ?? null,
+      });
+      if (docErr) throw new Error(`Failed to record ID document: ${docErr.message}`);
+
+      await adminClient.from("identity_review_audit").insert({
+        submission_id: submissionId,
+        reviewer_id: caller.id,
+        previous_status: "not_started",
+        new_status: "verified",
+        reason: "Government ID approved through the AI Onboarding Queue.",
+        internal_notes: `Mock Stripe match: ${String(app.stripe_match_status)}`,
+      });
+
+      // 6. Auto-populate the preferred location from the approved ID / Mock Stripe DB.
+      const city = String(app.submitted_city ?? "").trim();
+      const zip = String(app.submitted_zip_code ?? "").trim();
+      if (city) {
+        const resolved = resolveApproximateUsLocation(stateCode, city, zip || undefined);
+        const { error: locErr } = await adminClient.from("user_locations").upsert({
+          user_id: userId,
+          entry_mode: "manual",
+          location_label: resolved.label,
+          state_code: stateCode,
+          city,
+          zip_code: zip || null,
+          latitude: resolved.latitude,
+          longitude: resolved.longitude,
+          radius_miles: 25,
+          location_confirmed: true,
+        });
+        if (locErr) throw new Error(`Failed to save location: ${locErr.message}`);
+      }
+
+      // 7. Mark the application approved.
+      const { error: appUpdErr } = await adminClient
+        .from("ai_onboarding_applications")
+        .update({
+          status: "approved",
+          reviewed_by: caller.id,
+          reviewed_at: now,
+          auth_user_id: userId,
+          storage_path: finalPath,
+        })
+        .eq("id", String(app.id));
+      if (appUpdErr) throw new Error(`Failed to update application: ${appUpdErr.message}`);
+    } catch (err) {
+      // Roll back the half-provisioned account so the admin can retry cleanly.
+      if (movedToPath) {
+        await adminClient.storage.from(AI_ONBOARDING_BUCKET).move(movedToPath, oldPath);
+      }
+      await adminClient.auth.admin.deleteUser(userId);
+      return { error: err instanceof Error ? err.message : "Approval failed." };
+    }
+
+    // 8. Send the 6-digit first-time login OTP via Brevo.
+    const otp = await sendFirstTimeOtpEmail(adminClient, email, fullName);
+    if ("error" in otp) {
+      return {
+        ok: true as const,
+        message: `Account approved, but the OTP email failed (${otp.error}). Use "Resend OTP" to retry.`,
+      };
+    }
+    await adminClient
+      .from("ai_onboarding_applications")
+      .update({ otp_sent_at: new Date().toISOString() })
+      .eq("id", String(app.id));
+
+    return {
+      ok: true as const,
+      message: `Approved ${email}. A one-time login code was emailed via Brevo.`,
+    };
+  });
+
+// -----------------------------------------------------------------------------
+// 8f. Admin: reject an application (and notify the applicant)
+// -----------------------------------------------------------------------------
+export const adminRejectAiOnboardingFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { accessToken: string; applicationId: string; reason: string }) => data)
+  .handler(async ({ data }) => {
+    const adminClient = getServiceClient();
+    let caller: { id: string };
+    try {
+      caller = await requireAdminCaller(adminClient, data.accessToken);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Forbidden." };
+    }
+    const reason = (data.reason ?? "").trim();
+    if (reason.length < 5) return { error: "Enter a rejection reason (at least 5 characters)." };
+
+    const { data: app } = await adminClient
+      .from("ai_onboarding_applications")
+      .select("id, email, submitted_full_name, status")
+      .eq("id", data.applicationId)
+      .maybeSingle();
+    if (!app) return { error: "Application not found." };
+    if (app.status !== "pending_admin_approval") {
+      return { error: `This application is already ${String(app.status).replaceAll("_", " ")}.` };
+    }
+
+    const { error } = await adminClient
+      .from("ai_onboarding_applications")
+      .update({
+        status: "rejected",
+        reviewed_by: caller.id,
+        reviewed_at: new Date().toISOString(),
+        rejection_reason: reason,
+      })
+      .eq("id", String(app.id));
+    if (error) return { error: "Failed to reject the application." };
+
+    try {
+      const origin = getAppOrigin();
+      await sendBrevoEmail({
+        toEmail: String(app.email),
+        toName: String(app.submitted_full_name),
+        subject: "Update on your OpenBid application",
+        title: "Your application was not approved",
+        paragraphs: [
+          `Hello ${String(app.submitted_full_name)}, an administrator reviewed your Government ID application and could not approve it.`,
+          `Reason: ${reason}`,
+          "You can submit a new application with a clearer ID image, or register with the standard sign-up form.",
+        ],
+        ctaLabel: "Start a new application",
+        ctaUrl: `${origin}/agent-onboarding`,
+      });
+    } catch {
+      // Rejection stored; email is best-effort.
+    }
+    return { ok: true as const, message: "Application rejected and applicant notified." };
+  });
+
+// -----------------------------------------------------------------------------
+// 8g. Public: (re)send the first-time OTP — approved users who still must set a password
+// -----------------------------------------------------------------------------
+export const requestFirstTimeOtpFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { email: string }) => data)
+  .handler(async ({ data }) => {
+    const email = String(data.email ?? "").trim().toLowerCase();
+    // Always answer generically so this endpoint cannot be used to probe accounts.
+    const generic = {
+      ok: true as const,
+      message: "If this email belongs to an approved application, a new code has been sent.",
+    };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return generic;
+
+    const adminClient = getServiceClient();
+    const { data: app } = await adminClient
+      .from("ai_onboarding_applications")
+      .select("id, auth_user_id, submitted_full_name, otp_sent_at")
+      .ilike("email", escapeIlike(email))
+      .eq("status", "approved")
+      .order("reviewed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!app?.auth_user_id) return generic;
+
+    const { data: authUser } = await adminClient.auth.admin.getUserById(String(app.auth_user_id));
+    if (authUser?.user?.user_metadata?.["must_set_password"] !== true) return generic;
+
+    const lastSent = app.otp_sent_at ? new Date(String(app.otp_sent_at)).getTime() : 0;
+    if (Date.now() - lastSent < 60_000) return generic;
+
+    const result = await sendFirstTimeOtpEmail(adminClient, email, String(app.submitted_full_name));
+    if ("ok" in result) {
+      await adminClient
+        .from("ai_onboarding_applications")
+        .update({ otp_sent_at: new Date().toISOString() })
+        .eq("id", String(app.id));
+    }
+    return generic;
+  });
+
+// -----------------------------------------------------------------------------
+// 8h. Public: verify the first-time OTP → session tokens + redirect target
+// -----------------------------------------------------------------------------
+export const verifyFirstTimeOtpAndRedirectFn = createServerFn({ method: "POST" })
+  .inputValidator((data: { email: string; token: string }) => data)
+  .handler(async ({ data }) => {
+    const parsed = firstTimeOtpSchema.safeParse(data);
+    if (!parsed.success) {
+      return { error: parsed.error.issues.map((i) => i.message).join(" ") };
+    }
+    const url = getServerEnv("VITE_SUPABASE_URL") || getServerEnv("SUPABASE_URL");
+    const anonKey = getServerEnv("VITE_SUPABASE_ANON_KEY") || getServerEnv("SUPABASE_ANON_KEY");
+    if (!url || !anonKey) return { error: "Server missing Supabase URL or anon key." };
+
+    const authClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: verified, error } = await authClient.auth.verifyOtp({
+      email: parsed.data.email,
+      token: parsed.data.token,
+      type: "email",
+    });
+    if (error || !verified.session || !verified.user) {
+      return { error: error?.message || "Invalid or expired code. Request a new one." };
+    }
+
+    const mustSetPassword = verified.user.user_metadata?.["must_set_password"] === true;
+    return {
+      ok: true as const,
+      accessToken: verified.session.access_token,
+      refreshToken: verified.session.refresh_token,
+      mustSetPassword,
+      redirectTo: mustSetPassword ? ("/set-password" as const) : ("/dashboard" as const),
+    };
+  });
+
+// -----------------------------------------------------------------------------
+// 8i. Authenticated: set the permanent password and clear must_set_password
+// -----------------------------------------------------------------------------
+export const completeFirstTimePasswordFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: { accessToken: string; password: string; confirmPassword: string }) => data,
+  )
+  .handler(async ({ data }) => {
+    const password = String(data.password ?? "");
+    if (password.length < 8 || password.length > 128) {
+      return { error: "Use 8-128 characters for your password." };
+    }
+    if (password !== data.confirmPassword) return { error: "Passwords do not match." };
+
+    const adminClient = getServiceClient();
+    let user: { id: string };
+    try {
+      user = await verifyAccessToken(adminClient, data.accessToken);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Authentication required." };
+    }
+
+    const { data: authUser, error: getErr } = await adminClient.auth.admin.getUserById(user.id);
+    if (getErr || !authUser?.user) return { error: "Account not found." };
+    const metadata = (authUser.user.user_metadata ?? {}) as Record<string, unknown>;
+    if (metadata["must_set_password"] !== true) {
+      return { error: "Your password is already set. Use Forgot Password to change it." };
+    }
+
+    const { error: updErr } = await adminClient.auth.admin.updateUserById(user.id, {
+      password,
+      user_metadata: { ...metadata, must_set_password: false },
+    });
+    if (updErr) return { error: updErr.message };
+
+    const { data: profile } = await adminClient
+      .from("profiles")
+      .select("preferences")
+      .eq("id", user.id)
+      .maybeSingle();
+    const prefs = (profile?.preferences as Record<string, unknown> | null | undefined) ?? {};
+    await adminClient
+      .from("profiles")
+      .update({ preferences: { ...prefs, must_set_password: false } })
+      .eq("id", user.id);
+
+    return { ok: true as const };
   });

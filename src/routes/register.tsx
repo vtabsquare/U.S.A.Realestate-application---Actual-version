@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 
 import { AgreementSignature } from "@/components/agreement-signature";
 import { MarketplaceAuthFrame } from "@/components/marketplace-auth-frame";
@@ -389,6 +389,12 @@ function RegisterPage() {
           </button>
           <p className="form-footnote">
             Email verification is sent via Brevo. No phone number is required.
+          </p>
+          <p className="form-footnote">
+            Have a US driver&apos;s license, state ID, or passport handy?{" "}
+            <Link to="/agent-onboarding" className="font-semibold text-violet-800 underline">
+              Fast-Track with Government ID (AI Agent)
+            </Link>
           </p>
         </form>
       ) : (

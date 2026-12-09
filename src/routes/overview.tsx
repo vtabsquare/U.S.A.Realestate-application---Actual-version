@@ -124,7 +124,7 @@ function OverviewPage() {
               Sign in
             </Link>
             <Link
-              to="/register"
+              to="/agent-onboarding"
               className="inline-flex min-h-[40px] items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-brand-deep"
             >
               Create account
@@ -173,7 +173,7 @@ function OverviewPage() {
 
             <div className="mt-8 flex flex-wrap items-center gap-3.5">
               <Link
-                to="/register"
+                to="/agent-onboarding"
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-brand-gold px-6 text-sm font-bold text-brand-deep shadow-lg transition-transform hover:-translate-y-0.5"
               >
                 Begin Onboarding
@@ -345,7 +345,7 @@ function OverviewPage() {
               seller listing submission are excluded from this MVP.
             </div>
             <Link
-              to="/register"
+              to="/agent-onboarding"
               className="inline-flex min-h-[44px] items-center rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-brand-deep"
             >
               Create Account →

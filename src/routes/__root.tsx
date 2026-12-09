@@ -137,7 +137,16 @@ function RootComponent() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const path = window.location.pathname;
-    if (path !== "/" && path !== "/verify-email" && path !== "/reset-password") {
+    const deepLinkablePaths = [
+      "/",
+      "/verify-email",
+      "/reset-password",
+      // AI Document-First Onboarding (linked from Brevo emails)
+      "/agent-onboarding",
+      "/first-time-login",
+      "/set-password",
+    ];
+    if (!deepLinkablePaths.includes(path)) {
       router.navigate({ to: "/", replace: true });
     }
     if ("serviceWorker" in navigator) {

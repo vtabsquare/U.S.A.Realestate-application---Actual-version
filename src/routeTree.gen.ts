@@ -11,13 +11,16 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AgentOnboardingRouteImport } from './routes/agent-onboarding'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as FirstTimeLoginRouteImport } from './routes/first-time-login'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OverviewRouteImport } from './routes/overview'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as SetPasswordRouteImport } from './routes/set-password'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as OnboardingBuyerRouteImport } from './routes/onboarding/buyer'
 import { Route as OnboardingIdentityRouteImport } from './routes/onboarding/identity'
@@ -36,9 +39,19 @@ const AdminRoute = AdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AgentOnboardingRoute = AgentOnboardingRouteImport.update({
+  id: '/agent-onboarding',
+  path: '/agent-onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FirstTimeLoginRoute = FirstTimeLoginRouteImport.update({
+  id: '/first-time-login',
+  path: '/first-time-login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
@@ -69,6 +82,11 @@ const RegisterRoute = RegisterRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SetPasswordRoute = SetPasswordRouteImport.update({
+  id: '/set-password',
+  path: '/set-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VerifyEmailRoute = VerifyEmailRouteImport.update({
@@ -110,13 +128,16 @@ const PropertiesPropertyIdRoute = PropertiesPropertyIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/agent-onboarding': typeof AgentOnboardingRoute
   '/dashboard': typeof DashboardRoute
+  '/first-time-login': typeof FirstTimeLoginRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/overview': typeof OverviewRoute
   '/profile': typeof ProfileRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/set-password': typeof SetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
   '/onboarding/buyer': typeof OnboardingBuyerRoute
   '/onboarding/identity': typeof OnboardingIdentityRoute
@@ -128,13 +149,16 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/agent-onboarding': typeof AgentOnboardingRoute
   '/dashboard': typeof DashboardRoute
+  '/first-time-login': typeof FirstTimeLoginRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/overview': typeof OverviewRoute
   '/profile': typeof ProfileRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/set-password': typeof SetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
   '/onboarding/buyer': typeof OnboardingBuyerRoute
   '/onboarding/identity': typeof OnboardingIdentityRoute
@@ -147,13 +171,16 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/agent-onboarding': typeof AgentOnboardingRoute
   '/dashboard': typeof DashboardRoute
+  '/first-time-login': typeof FirstTimeLoginRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
   '/overview': typeof OverviewRoute
   '/profile': typeof ProfileRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/set-password': typeof SetPasswordRoute
   '/verify-email': typeof VerifyEmailRoute
   '/onboarding/buyer': typeof OnboardingBuyerRoute
   '/onboarding/identity': typeof OnboardingIdentityRoute
@@ -167,13 +194,16 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/admin'
+    | '/agent-onboarding'
     | '/dashboard'
+    | '/first-time-login'
     | '/forgot-password'
     | '/login'
     | '/overview'
     | '/profile'
     | '/register'
     | '/reset-password'
+    | '/set-password'
     | '/verify-email'
     | '/onboarding/buyer'
     | '/onboarding/identity'
@@ -185,13 +215,16 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/admin'
+    | '/agent-onboarding'
     | '/dashboard'
+    | '/first-time-login'
     | '/forgot-password'
     | '/login'
     | '/overview'
     | '/profile'
     | '/register'
     | '/reset-password'
+    | '/set-password'
     | '/verify-email'
     | '/onboarding/buyer'
     | '/onboarding/identity'
@@ -203,13 +236,16 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/admin'
+    | '/agent-onboarding'
     | '/dashboard'
+    | '/first-time-login'
     | '/forgot-password'
     | '/login'
     | '/overview'
     | '/profile'
     | '/register'
     | '/reset-password'
+    | '/set-password'
     | '/verify-email'
     | '/onboarding/buyer'
     | '/onboarding/identity'
@@ -222,13 +258,16 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  AgentOnboardingRoute: typeof AgentOnboardingRoute
   DashboardRoute: typeof DashboardRoute
+  FirstTimeLoginRoute: typeof FirstTimeLoginRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
   OverviewRoute: typeof OverviewRoute
   ProfileRoute: typeof ProfileRoute
   RegisterRoute: typeof RegisterRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SetPasswordRoute: typeof SetPasswordRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
   OnboardingBuyerRoute: typeof OnboardingBuyerRoute
   OnboardingIdentityRoute: typeof OnboardingIdentityRoute
@@ -254,11 +293,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/agent-onboarding': {
+      id: '/agent-onboarding'
+      path: '/agent-onboarding'
+      fullPath: '/agent-onboarding'
+      preLoaderRoute: typeof AgentOnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dashboard': {
       id: '/dashboard'
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/first-time-login': {
+      id: '/first-time-login'
+      path: '/first-time-login'
+      fullPath: '/first-time-login'
+      preLoaderRoute: typeof FirstTimeLoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forgot-password': {
@@ -301,6 +354,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/set-password': {
+      id: '/set-password'
+      path: '/set-password'
+      fullPath: '/set-password'
+      preLoaderRoute: typeof SetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/verify-email': {
@@ -358,13 +418,16 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  AgentOnboardingRoute: AgentOnboardingRoute,
   DashboardRoute: DashboardRoute,
+  FirstTimeLoginRoute: FirstTimeLoginRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
   OverviewRoute: OverviewRoute,
   ProfileRoute: ProfileRoute,
   RegisterRoute: RegisterRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SetPasswordRoute: SetPasswordRoute,
   VerifyEmailRoute: VerifyEmailRoute,
   OnboardingBuyerRoute: OnboardingBuyerRoute,
   OnboardingIdentityRoute: OnboardingIdentityRoute,

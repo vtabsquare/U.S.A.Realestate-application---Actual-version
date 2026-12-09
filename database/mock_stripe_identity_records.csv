@@ -1,0 +1,6 @@
+full_legal_name,date_of_birth,document_type,document_number,address_line,city,state_code,zip_code,stripe_verification_status,stripe_reference_id
+Elena Rostova,1990-04-15,us_drivers_license,D9482710,742 Evergreen Terrace,Los Angeles,CA,90012,verified,vs_mock_ca_001
+Marcus Vance,1985-11-22,us_drivers_license,F3829104,1280 Market St,San Francisco,CA,94102,verified,vs_mock_ca_002
+Priya Nair,1993-07-08,us_drivers_license,C7741290,415 Broadway,San Diego,CA,92101,verified,vs_mock_ca_003
+David Kim,1988-02-19,us_state_id,S5519083,910 Capitol Mall,Sacramento,CA,95814,verified,vs_mock_ca_004
+Sofia Alvarez,1995-09-30,us_drivers_license,B1194028,200 E Santa Clara St,San Jose,CA,95113,requires_review,vs_mock_ca_005

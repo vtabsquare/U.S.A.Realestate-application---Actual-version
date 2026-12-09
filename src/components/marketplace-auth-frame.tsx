@@ -20,7 +20,7 @@ export function MarketplaceAuthFrame({ mode, children }: MarketplaceAuthFramePro
           <Link to="/overview">How it works</Link>
           <span>·</span>
           <span>{isRegister ? "Already have an account?" : "New to OpenBid?"}</span>
-          <Link to={isRegister ? "/login" : "/register"}>
+          <Link to={isRegister ? "/login" : "/agent-onboarding"}>
             {isRegister ? "Sign in" : "Create account"}
           </Link>
         </div>

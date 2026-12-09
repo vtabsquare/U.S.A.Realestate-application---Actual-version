@@ -264,7 +264,7 @@ function InstitutionalLandingPage() {
                   Sign in
                 </Link>
                 <Link
-                  to="/register"
+                  to="/agent-onboarding"
                   className="inline-flex min-h-[40px] items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-brand-deep"
                 >
                   Create account
@@ -474,7 +474,7 @@ function InstitutionalLandingPage() {
                         </button>
 
                         <Link
-                          to="/register"
+                          to="/agent-onboarding"
                           className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white backdrop-blur hover:bg-white/20"
                         >
                           <span>Create Account</span>

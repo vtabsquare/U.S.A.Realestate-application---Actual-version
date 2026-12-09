@@ -27,6 +27,7 @@ export function AuthGuard({
     configured,
     loading,
     user,
+    profile,
     isEmailVerified,
     isAdmin,
     isSuperAdmin,
@@ -402,6 +403,32 @@ export function AuthGuard({
               className="inline-flex min-h-[44px] items-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
             >
               Return to dashboard
+            </Link>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  // AI Document-First Onboarding: OTP-approved users must create a password first.
+  if (
+    user.user_metadata?.["must_set_password"] === true &&
+    profile?.preferences?.["must_set_password"] !== false
+  ) {
+    return (
+      <AppShell title="Create your password" subtitle="One last step before you continue.">
+        <div className="rounded-2xl border border-violet-200 bg-violet-50 p-6">
+          <h2 className="text-base font-semibold text-violet-950">Set your permanent password</h2>
+          <p className="mt-2 text-sm text-violet-900">
+            You signed in with a one-time code. Create a password to finish activating your
+            account.
+          </p>
+          <div className="mt-4">
+            <Link
+              to="/set-password"
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground"
+            >
+              Create password →
             </Link>
           </div>
         </div>

@@ -7,11 +7,13 @@ import {
   Megaphone,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
   ShieldCheck,
   UserPlus,
   Users,
 } from "lucide-react";
 
+import { AdminAiOnboardingPanel } from "@/components/admin-ai-onboarding-panel";
 import { AdminRegionalAdsPanel } from "@/components/admin-regional-ads-panel";
 import { AdminUsersPanel } from "@/components/admin-users-panel";
 import { AuthGuard } from "@/components/auth-guard";
@@ -82,7 +84,7 @@ function AdminDashboardPage() {
 function AdminDashboardContent() {
   const { session, user, isSuperAdmin, requireVerifiedIdForBrowsing, refreshUserData } = useAuth();
   const [activeTab, setActiveTab] = useState<
-    "queue" | "agreements" | "users" | "regional_ads" | "super_admin"
+    "queue" | "ai_onboarding" | "agreements" | "users" | "regional_ads" | "super_admin"
   >("queue");
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
   const [confirmingCleanup, setConfirmingCleanup] = useState(false);
@@ -411,6 +413,18 @@ function AdminDashboardContent() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("ai_onboarding")}
+            className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 text-sm font-semibold ${
+              activeTab === "ai_onboarding"
+                ? "bg-primary text-primary-foreground"
+                : "border border-border bg-card text-foreground hover:bg-muted"
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            AI Onboarding
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("agreements")}
             className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 text-sm font-semibold ${
               activeTab === "agreements"
@@ -459,7 +473,7 @@ function AdminDashboardContent() {
             </button>
           )}
         </div>
-        {activeTab !== "users" && activeTab !== "regional_ads" && (
+        {activeTab !== "users" && activeTab !== "regional_ads" && activeTab !== "ai_onboarding" && (
         <button
           type="button"
           onClick={activeTab === "agreements" ? loadSignedAgreements : loadSubmissions}
@@ -471,7 +485,11 @@ function AdminDashboardContent() {
         )}
       </div>
 
-      {activeTab === "users" ? (
+      {activeTab === "ai_onboarding" ? (
+        session ? (
+          <AdminAiOnboardingPanel accessToken={session.access_token} />
+        ) : null
+      ) : activeTab === "users" ? (
         session ? (
           <AdminUsersPanel accessToken={session.access_token} currentUserId={user?.id ?? null} />
         ) : null
