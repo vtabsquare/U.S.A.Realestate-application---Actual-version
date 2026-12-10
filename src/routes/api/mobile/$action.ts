@@ -1,6 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import {
+  adminApproveAiOnboardingFn,
+  adminGetAiOnboardingDocumentUrlFn,
+  adminGetDocumentUrlServerFn,
+  adminListAiOnboardingApplicationsFn,
+  adminListSignedAgreementsServerFn,
+  adminManageRolesServerFn,
+  adminManageUsersServerFn,
+  adminRejectAiOnboardingFn,
+  adminReviewIdentityServerFn,
+  adminTriggerRegionalSyncFn,
   completeFirstTimePasswordFn,
   ensureScheduledRegionalSyncFn,
   extractAndVerifyIdDocumentFn,
@@ -80,7 +90,10 @@ export const Route = createFileRoute("/api/mobile/$action")({
 
           if (action === "agreement-pdf") {
             const accessToken = bearerToken(request) || String(body["accessToken"] ?? "");
-            const res = await getAgreementPdfServerFn({ data: { accessToken } });
+            const targetUserId = body["targetUserId"] ? String(body["targetUserId"]) : undefined;
+            const res = await getAgreementPdfServerFn({
+              data: targetUserId ? { accessToken, targetUserId } : { accessToken },
+            });
             return jsonResponse(res, res && "error" in res ? 400 : 200);
           }
 
@@ -116,6 +129,78 @@ export const Route = createFileRoute("/api/mobile/$action")({
                 password: String(body["password"] ?? ""),
                 confirmPassword: String(body["confirmPassword"] ?? ""),
               },
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          const adminAccessToken = bearerToken(request) || String(body["accessToken"] ?? "");
+
+          if (action === "admin-ai-list") {
+            const res = await adminListAiOnboardingApplicationsFn({ data: { accessToken: adminAccessToken } });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-ai-doc-url") {
+            const res = await adminGetAiOnboardingDocumentUrlFn({
+              data: { accessToken: adminAccessToken, applicationId: String(body["applicationId"] ?? "") },
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-ai-approve") {
+            const res = await adminApproveAiOnboardingFn({
+              data: { accessToken: adminAccessToken, applicationId: String(body["applicationId"] ?? "") },
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-ai-reject") {
+            const res = await adminRejectAiOnboardingFn({
+              data: {
+                accessToken: adminAccessToken,
+                applicationId: String(body["applicationId"] ?? ""),
+                reason: String(body["reason"] ?? ""),
+              },
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-doc-url") {
+            const res = await adminGetDocumentUrlServerFn({
+              data: { accessToken: adminAccessToken, documentId: String(body["documentId"] ?? "") },
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-identity-review") {
+            const res = await adminReviewIdentityServerFn({
+              data: { ...body, accessToken: adminAccessToken } as Parameters<typeof adminReviewIdentityServerFn>[0]["data"],
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-agreements-list") {
+            const res = await adminListSignedAgreementsServerFn({ data: { accessToken: adminAccessToken } });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-users-manage") {
+            const res = await adminManageUsersServerFn({
+              data: { ...body, accessToken: adminAccessToken } as Parameters<typeof adminManageUsersServerFn>[0]["data"],
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-roles-manage") {
+            const res = await adminManageRolesServerFn({
+              data: { ...body, accessToken: adminAccessToken } as Parameters<typeof adminManageRolesServerFn>[0]["data"],
+            });
+            return jsonResponse(res, res && "error" in res ? 400 : 200);
+          }
+
+          if (action === "admin-regional-sync") {
+            const res = await adminTriggerRegionalSyncFn({
+              data: { ...body, accessToken: adminAccessToken } as Parameters<typeof adminTriggerRegionalSyncFn>[0]["data"],
             });
             return jsonResponse(res, res && "error" in res ? 400 : 200);
           }
