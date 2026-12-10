@@ -15,4 +15,9 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  vite: {
+    preview: {
+      allowedHosts: ["u-s-a-realestate-application-actual.onrender.com", ".onrender.com"],
+    },
+  },
 });
