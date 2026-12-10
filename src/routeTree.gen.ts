@@ -28,6 +28,7 @@ import { Route as OnboardingLocationRouteImport } from './routes/onboarding/loca
 import { Route as OnboardingSellerRouteImport } from './routes/onboarding/seller'
 import { Route as PropertiesIndexRouteImport } from './routes/properties/index'
 import { Route as PropertiesPropertyIdRouteImport } from './routes/properties/$propertyId'
+import { Route as ApiMobileActionRouteImport } from './routes/api/mobile/$action'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -124,6 +125,11 @@ const PropertiesPropertyIdRoute = PropertiesPropertyIdRouteImport.update({
   path: '/properties/$propertyId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMobileActionRoute = ApiMobileActionRouteImport.update({
+  id: '/api/mobile/$action',
+  path: '/api/mobile/$action',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -145,6 +151,7 @@ export interface FileRoutesByFullPath {
   '/onboarding/seller': typeof OnboardingSellerRoute
   '/properties/$propertyId': typeof PropertiesPropertyIdRoute
   '/properties/': typeof PropertiesIndexRoute
+  '/api/mobile/$action': typeof ApiMobileActionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -166,6 +173,7 @@ export interface FileRoutesByTo {
   '/onboarding/seller': typeof OnboardingSellerRoute
   '/properties/$propertyId': typeof PropertiesPropertyIdRoute
   '/properties': typeof PropertiesIndexRoute
+  '/api/mobile/$action': typeof ApiMobileActionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -188,6 +196,7 @@ export interface FileRoutesById {
   '/onboarding/seller': typeof OnboardingSellerRoute
   '/properties/$propertyId': typeof PropertiesPropertyIdRoute
   '/properties/': typeof PropertiesIndexRoute
+  '/api/mobile/$action': typeof ApiMobileActionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -211,6 +220,7 @@ export interface FileRouteTypes {
     | '/onboarding/seller'
     | '/properties/$propertyId'
     | '/properties/'
+    | '/api/mobile/$action'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -232,6 +242,7 @@ export interface FileRouteTypes {
     | '/onboarding/seller'
     | '/properties/$propertyId'
     | '/properties'
+    | '/api/mobile/$action'
   id:
     | '__root__'
     | '/'
@@ -253,6 +264,7 @@ export interface FileRouteTypes {
     | '/onboarding/seller'
     | '/properties/$propertyId'
     | '/properties/'
+    | '/api/mobile/$action'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -275,6 +287,7 @@ export interface RootRouteChildren {
   OnboardingSellerRoute: typeof OnboardingSellerRoute
   PropertiesPropertyIdRoute: typeof PropertiesPropertyIdRoute
   PropertiesIndexRoute: typeof PropertiesIndexRoute
+  ApiMobileActionRoute: typeof ApiMobileActionRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -412,6 +425,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PropertiesPropertyIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mobile/$action': {
+      id: '/api/mobile/$action'
+      path: '/api/mobile/$action'
+      fullPath: '/api/mobile/$action'
+      preLoaderRoute: typeof ApiMobileActionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -435,6 +455,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingSellerRoute: OnboardingSellerRoute,
   PropertiesPropertyIdRoute: PropertiesPropertyIdRoute,
   PropertiesIndexRoute: PropertiesIndexRoute,
+  ApiMobileActionRoute: ApiMobileActionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
