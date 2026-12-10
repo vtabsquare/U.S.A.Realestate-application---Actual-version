@@ -1,58 +1,104 @@
-# OpenBid Android — Corporate-Grade Mobile UI Redesign Specification
+# OpenBid Native Android (`android-native`) — Corporate-Grade UI Redesign & UX Specification
 
-## 1. Design Philosophy
-Transform the Android application from a scrollable web-like layout into a **crisp, corporate-grade native mobile experience** built for institutional U.S. real estate auction discovery:
-- **Zero-Clutter Viewports:** Primary screens fit naturally on a phone screen without endless vertical scrolling.
-- **Action-First Navigation:** Authenticated users land directly on **Properties** (live inventory & matching) rather than marketing pages.
-- **High-Trust Visual Hierarchy:** Deep royal-violet institutional headers (`#1A0B3B` → `#4C1D95`), crisp white elevated cards (`20dp`–`22dp` radius), subtle hairline borders (`#E2E8F0`), and clear status badges (`Verified`, `Active`, `DEMO`).
-- **Thumb-Reachable Ergonomics:** Primary CTAs positioned in the lower third; 48dp+ touch targets across all buttons, chips, and bottom tabs.
+> **Purpose:** Complete redesign and bug-fix specification for `android-native` (Kotlin + Jetpack Compose) and its `/api/mobile/*` bridge. Implement all changes cleanly **without breaking any existing Supabase, Auth, AI Onboarding, Offline Room Cache, or Questionnaire functionalities**.
 
 ---
 
-## 2. Information Architecture & Landing Flow
-
-```text
-App Launch
-  ├── Not Signed In ──▶ Institutional Login Screen (Password | First-Time OTP)
-  │                       ├── Fast-Track with Government ID (AI Agent)
-  │                       └── Standard Registration (optional)
-  │
-  └── Signed In ──────▶ Properties Tab (Direct Landing Destination)
-                          ├── Home (Non-scrollable Regional Spotlight & Quick Actions)
-                          ├── Dashboard (Onboarding Progress & Stage Cards)
-                          ├── Properties (Search, Filter & Inspect Listings)
-                          └── Profile (Account Details, Signed Agreement PDF, Sign Out)
-```
+## 1. Summary of Required Changes
+1. **Corporate-Grade Mobile UI Overhaul:** Elevate all screens (`Home`, `Dashboard`, `Properties`, `Profile`, `Auth`, `Onboarding`) to an institutional fintech/real-estate mobile design system with clean spacing, refined button placement, and zero text-wrapping bugs.
+2. **Post-Login Landing = `Properties`:** Once logged in (via Password, First-Time OTP, or Set Password, or on app launch with an active session), **always land directly on `Routes.PROPERTIES`** instead of `Routes.HOME` or `Routes.DASHBOARD`.
+3. **Non-Scrollable, App-Like `Home` Screen:** Remove long vertical scrolling from `HomeScreen.kt`. Use a compact fixed-viewport layout with horizontal swipeable cards (`HorizontalPager` / `LazyRow`).
+4. **Fix "Download agreement PDF" Error (`Only HTML requests are supported here`):** Ensure `/api/mobile/agreement-pdf` is live on Render and properly saves/opens the PDF on Android.
+5. **Remove "Offline data" Card from `ProfileScreen.kt`:** Keep offline Room caching & background sync running silently under the hood, but remove the `Offline data` card (`Connection`, `Profile synced`, `Listings synced`, `Edits waiting to sync`, `Sync now`, `Clear offline listings`) from the Profile UI.
 
 ---
 
-## 3. Screen-by-Screen Corporate Redesign
+## 2. Corporate Design System (`Theme.kt` & `Components.kt`)
+Upgrade the visual language across the app:
+- **Color Palette:**
+  - Primary Brand: `#4C1D95` / `#6D28D9` (Institutional Violet)
+  - Dark Header / Surface Accent: `#0F0726` → `#1E1042` gradient
+  - Canvas Background: `#F6F7FB` (soft cool neutral)
+  - Card Surface: `#FFFFFF` with `1.dp` `#E5E7EB` hairline border and `18.dp`–`20.dp` corner radius
+  - Semantic Status Pills: Emerald (`#ECFDF5` / `#047857`) for Verified/Done, Amber (`#FFFBEB` / `#B45309`) for Pending, Slate (`#F1F5F9` / `#475569`) for Neutral.
+- **Top App Bar:**
+  - Sleek dark header (`56.dp`) with `OpenBid` wordmark, compact location pill (`Austin, TX` / `Los Angeles, CA`), verification shield badge, and live/offline status dot.
+- **Bottom Navigation Bar:**
+  - Clean white bar with top hairline divider, 4 tabs: **`Properties`** (default after login), **`Home`**, **`Dashboard`**, **`Profile`**.
+- **Typography & Overflow Rules:**
+  - Never allow email addresses or long labels to break mid-domain (e.g. `.com` on a new line). Use `maxLines = 1, overflow = TextOverflow.Ellipsis` on key-value rows.
 
-### A. Login & Onboarding (`AuthScreens.kt`, `AgentOnboardingScreen.kt`, `SetPasswordScreen.kt`)
-- **Brand Header Card:** Compact gradient hero (`#1A0B3B` → `#4C1D95`) with eyebrow pill, bold headline, and concise subtitle.
-- **Elevated Form Card:** White rounded surface (`22dp`) with **Password | First-Time OTP** segmented control, clean outlined inputs, and full-width primary CTA.
-- **Primary Registration:** **Fast-Track with Government ID (AI Agent)** prominent button; manual registration tucked neatly below as a secondary text action.
+---
 
-### B. Home Tab (`HomeScreen.kt`) — Non-Scrollable App Layout
-- **No vertical scrolling clutter:** Fits cleanly within a single phone viewport above the bottom navigation bar.
-- **Top Regional Spotlight Card:** Alternates smoothly every **5 seconds** between **Platform Overview** and **{State} Market & Stats** (showing the 2 primary verified benchmarks + source attribution).
-- **2-Column Quick Action Tiles:**
-  - **Browse Properties** → `Routes.PROPERTIES`
-  - **My Dashboard** → `Routes.DASHBOARD`
-- **Compact Regional Fact Pill:** Single highlighted regional market insight at the bottom.
+## 3. Post-Login Landing Destination (`OpenBidRoot.kt`, `AuthScreens.kt`, `SetPasswordScreen.kt`)
+1. **`OpenBidRoot.kt`:**
+   - If `auth.loading` finishes and `authenticated == true` (`auth.signedIn || auth.snapshot != null`):
+     - `initialDestination = Routes.PROPERTIES` (when already signed in at launch).
+     - When transitioning from `Routes.LOGIN` after sign-in, navigate to **`Routes.PROPERTIES`** (`popUpTo(0) { inclusive = true }`).
+   - Reorder `tabs` so **`Properties`** is first (or keep tab order consistent while setting `Routes.PROPERTIES` as the start/landing tab).
+   - Hardware Back Button on tabs: pressing Back on `Home`, `Dashboard`, or `Profile` returns to `Routes.PROPERTIES`; pressing Back on `Properties` shows the `"Exit OpenBid?"` dialog.
+2. **`AuthScreens.kt` & `SetPasswordScreen.kt`:**
+   - After `SignInResult.Success`, `verifyFirstTimeOtp` (when `mustSetPassword == false`), and `completeFirstTimePassword`:
+     - Navigate directly to **`Routes.PROPERTIES`**.
 
-### C. Properties Tab (`PropertiesScreen.kt`) — Primary Post-Login Workspace
-- **Pinned Search & Filter Header:** Instant search bar + horizontal filter chips (`All`, `Single-family`, `Condo`, `Land`, etc.).
-- **High-Contrast Listing Cards:** 16:9 property imagery, `State · Status` overlay pill, `DEMO` badge, crisp USD starting bid, and bed/bath/sqft specs.
+---
 
-### D. Dashboard Tab (`DashboardScreen.kt`)
-- **Compact Welcome Banner:** User name, role pill, and verification status badge.
-- **Next-Step Action Card:** Single clear CTA based on current onboarding stage.
-- **Clean 3-Stage Progress List:** ID Verification, Questionnaire, and Preferred US Location with tap-to-open chevrons.
+## 4. Non-Scrollable, App-Like `HomeScreen.kt`
+Replace the long vertically scrolling `HomeScreen` with a **single-viewport, native app experience** (fits comfortably on a standard phone screen without vertical scrolling):
+1. **Top Region Header:**
+   - Compact pill showing `Personalized for {City}, {State}` + subtle **Platform Overview | {State} Insights** segmented toggle (auto-alternating every 5 seconds, pausing on touch).
+2. **Hero / Spotlight Card (Fixed Height ~240dp):**
+   - Full-bleed architectural image with dark gradient scrim, crisp 2-line headline, 1-line subtitle, and **Explore {State} Properties →** CTA button (navigates to `Routes.PROPERTIES`).
+3. **Horizontal Swipeable Benchmark Strip (`LazyRow` / `HorizontalPager`):**
+   - Swipeable metric cards (`Typical Home Value (ZHVI)`, `Annual HPI Appreciation`, `Market Fact`) showing value, label, and `source_name · observation_date` — horizontal scroll only, keeping the screen compact and app-like.
+4. **Bottom Quick-Action Row:**
+   - Two side-by-side action tiles: **Browse Properties** (`Routes.PROPERTIES`) and **Onboarding Status** (`Routes.DASHBOARD`).
 
-### E. Profile Tab (`ProfileScreen.kt`)
-- **Focused & Clean:**
-  1. **Account Card:** Full legal name, email, verified status, account type, enrolled state, and ID verification badge.
-  2. **Signed Agreement Card:** Direct **Download Agreement PDF** button (powered by `/api/mobile/agreement-pdf`).
-  3. **Sign Out Action:** Clean outlined button at the bottom.
-- **Removed:** Technical/developer **Offline data** diagnostics card removed from the end-user Profile screen.
+---
+
+## 5. `ProfileScreen.kt` Cleanup & Corporate Polish
+1. **Remove the `Offline data` Card Completely:**
+   - Delete the `Offline data` section (`Connection`, `Profile synced`, `Listings synced`, `Edits waiting to sync`, `Sync now`, `Clear offline listings`) from `ProfileScreen.kt`.
+   - Keep `OfflineDatabase`, `SyncManager`, and Room caching running silently in the background.
+2. **Corporate Profile Header Card:**
+   - Avatar initials circle (`HB` / `ER`), Full Legal Name, Email (`maxLines = 1, ellipsis`), Role pill (`Buyer` / `Seller`), and `Verified` badge in one clean header card.
+3. **Account Summary Card:**
+   - Clean aligned rows: Email Verified, Account Type, Enrolled State (fallback to `savedLocationState` if `preferences.state_code` is blank so it doesn't show `—` unnecessarily), Roles, and ID Verification status.
+4. **Signed Agreement Card + Sign Out:**
+   - Prominent **Download / View Signed Agreement PDF** button.
+   - Clean **Sign Out** button (`OutlinedButton` in destructive red tint) at the bottom.
+
+---
+
+## 6. Fix "Download agreement PDF" (`Only HTML requests are supported here`)
+### Root Cause
+`MobileApi.kt` calls `POST $baseUrl/api/mobile/agreement-pdf`, and the Render deployment was returning TanStack Router's HTML fallback error (`"Only HTML requests are supported here"`) when `/api/mobile/$action.ts` wasn't deployed or matched.
+
+### Required Fix
+1. **Web Backend (`src/routes/api/mobile/$action.ts`):**
+   - Verify `src/routes/api/mobile/$action.ts` is committed, pushed, and deployed on Render (`https://u-s-a-realestate-application-actual.onrender.com`).
+   - Confirm `POST /api/mobile/agreement-pdf` with `Authorization: Bearer <accessToken>` returns JSON `{ pdfBase64, fileName }` with `200 OK` and `Content-Type: application/json`.
+2. **Android Client (`MobileApi.kt` & `Files.kt` & `ProfileScreen.kt`):**
+   - Send both `Authorization: Bearer <accessToken>` header and JSON body `{}` with `Content-Type: application/json`.
+   - In `Files.kt`, add a `savePdfToDownloads(context, base64, fileName)` helper using `MediaStore.Downloads` (API 29+) with fallback to `FileProvider` so the PDF is visibly saved in the phone's **Downloads** folder **and** opened via `Files.openPdf(context, uri)`, with a confirmation snackbar (`"Saved to Downloads"`).
+
+---
+
+## 7. `DashboardScreen.kt` & `PropertiesScreen.kt` Polish
+- **`DashboardScreen.kt`:**
+  - Compact gradient welcome banner (`Buyer / Seller` + `Verified` pill + completion ring/bar).
+  - Single prominent **"Next Action"** card (or **"Browse Properties →"** when complete).
+  - Clean 3-row **Onboarding Stages** list with tappable chevrons (`Government ID Verification`, `Questionnaire`, `Preferred US Location`).
+- **`PropertiesScreen.kt`:**
+  - Sticky search bar + compact filter chips (`All`, `Single-family`, `Condo`, `Land`, `Commercial`) in a horizontal `LazyRow`.
+  - Rich property cards with `16:9` photo, `DEMO` / status badge overlay, formatted `$` starting bid, `beds · baths · sqft`, city/state, and tappable detail view (`PropertyDetailScreen`).
+
+---
+
+## 8. Verification Checklist After Implementation
+1. **Login / Register → Lands on `Properties`:** Sign in with password or OTP → lands directly on `PropertiesScreen`.
+2. **`HomeScreen`:** Fits cleanly on screen without vertical scrolling; horizontal swipeable benchmarks & 5-second hero rotation work smoothly.
+3. **`ProfileScreen`:** `Offline data` card is gone; email does not wrap awkwardly; **Download agreement PDF** downloads & opens the PDF with zero `"Only HTML requests are supported here"` error.
+4. **Build & Test:**
+   - Web: `npm run build && npx tsc --noEmit` passes.
+   - Android: `.\gradlew.bat assembleDebug` builds cleanly.
